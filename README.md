@@ -6,7 +6,9 @@ This branch synchronizes the frontend with the accepted December 13, 2026 produc
 
 Run `node build-public-shell.mjs` followed by `node build-public-shell.mjs --check`. Vercel uses the generated `public` directory and the API functions defined by `vercel.json`.
 
-The reviewed synchronization branch has automatic Vercel deployment disabled by its exact branch name in `vercel.json`. Other branch behavior is unchanged. Merging main can publish production. Review the merge and live deployment settings together.
+Automatic Vercel deployments from main and the synchronization review branch are paused through exact branch rules in vercel.json. Staging and other branch defaults are unchanged. This permits source synchronization without replacing the current hosted release. Explicit CLI deployment remains available through the reviewed release process.
+
+When restoring automatic deployment, change the main rule during an approved release and verify the target project and source first. Git synchronization does not grant deployment authorization. See [Vercel Git configuration](https://vercel.com/docs/project-configuration/git-configuration).
 
 ## Testing
 

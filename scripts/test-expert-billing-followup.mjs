@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+const require=createRequire(import.meta.url);
+const presentation=require('../assets/subscription-offer.js');
+const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+function section(start,end){const a=html.indexOf(start),b=html.indexOf(end,a+start.length);assert(a>=0&&b>a,start);return html.slice(a,b);}
+const plan={id:'scale',name:'Scale',offer_version:'subscription_v2',monthly_price:159,annual_price:1590,description:'Software tools',features:['Expert website','Human chat','Human voice','Human video','Additional website pages','Website and email creation AI','Group sessions'],quantities:{chat_concurrency:20,extra_pages:'unlimited',creation_ai_credits:300,group_capacity:50,one_to_one_call_minutes:'unlimited',group_participant_minutes:20000,free_intro_minutes:10},trial_quantities:{group_participant_minutes:6000}};
+const features=presentation.planFeatures(plan);
+assert(features.includes('Unlimited additional website pages'));
+assert(presentation.planFeatures({...plan,quantities:{...plan.quantities,extra_pages:20}}).includes('Up to 20 additional website pages'),'finite Admin page allowances remain readable');
+assert(features.includes('Group sessions · up to 50 attendees'));
+assert(features.includes('1:1 voice and video: no monthly minute limit'));
+assert(features.includes('20,000 group credits per paid month; 6,000 per month during trial'));
+assert(!features.some(x=>/Human|unlimited|120|510/.test(x)));
+assert(presentation.planFeatures({...plan,quantities:{...plan.quantities,one_to_one_call_minutes:3000}}).includes('3,000 voice/video minutes per month, including trial'),'finite Admin or rollout values remain readable');
+const ctx=vm.createContext({window:{OB_SUBSCRIPTION_OFFER:presentation},planState:{selected:'scale'},esc:x=>String(x).replace(/</g,'&lt;'),planPriceText:()=>'$159/mo'});
+const cancellation=section('  function subscriptionCancellationPending(', '  function subscriptionCancellationHtml(');
+vm.runInContext(section('  function billingUsesDirectPayments(', '  function newOfferPaymentNote(')+cancellation+section('  function planCardsHtml(', '  function billingAttentionHtml('),ctx);
+const card=ctx.planCardsHtml([plan],'scale','monthly');
+assert.match(card,/Current tier/);assert.match(card,/role="listitem">Group sessions · up to 50 attendees/);
+assert.match(ctx.planCardsHtml([{...plan,features:['<unsafe>'],quantities:{}}],'','monthly'),/&lt;unsafe>/);
+
+let requests=[],errors=[],success=[],refreshes=0,accept=true,reply={success:true,cancel_at_period_end:false};
+const button={disabled:false};
+const billing={offer_version:'subscription_v2',subscription:{stripe_subscription_id:'sub_owned',cancel_at_period_end:true,resume_allowed:true,status:'trialing',interval:'monthly'},current_plan:plan};
+const flow=vm.createContext({window:{},planState:{billing},document:{querySelectorAll:()=>[button]},isNewSubscriptionOffer:()=>true,subscriptionEndDate:()=> '24 November 2026',planPriceText:()=>'$159/mo',confirmModal:async()=>accept,obJson:async(path,options)=>{requests.push({path,options});return reply;},toastOk:x=>success.push(x),toastErr:x=>errors.push(x),refreshBillingUi:async()=>{refreshes++;return {...billing,subscription:{...billing.subscription,cancel_at_period_end:false,cancel_at:null}};}});
+vm.runInContext(cancellation+section('  var keepSubscriptionBusy = false;', '  async function handlePlanSave(){'),flow);
+await flow.window.obKeepSoftwareSubscription();
+assert.equal(requests.length,1);assert.equal(requests[0].path,'/api/billing/resume');assert.equal(requests[0].options.method,'POST');assert.deepEqual(Object.keys(requests[0].options.body),[]);assert.equal(success.length,1);assert.equal(refreshes,1);assert.equal(button.disabled,false);
+accept=false;await flow.window.obKeepSoftwareSubscription();assert.equal(requests.length,1,'declined confirmation makes no request');
+accept=true;reply={success:true,cancel_at_period_end:true};await flow.window.obKeepSoftwareSubscription();assert.equal(success.length,1,'unconfirmed response never shows success');assert.equal(errors.length,1);
+billing.subscription.status='canceled';await flow.window.obKeepSoftwareSubscription();assert.equal(requests.length,2,'ended subscription cannot resume through this action');
+billing.subscription.status='active';billing.subscription.cancel_at_period_end=false;await flow.window.obKeepSoftwareSubscription();assert.equal(requests.length,2);
+console.log('PASS: authoritative plan inclusions, escaped feature rendering, and guarded cancellation reversal UI.');

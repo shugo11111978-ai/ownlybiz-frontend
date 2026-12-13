@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+const offer=require('../assets/subscription-offer.js');
+const content=require('../assets/commercial-content.js');
+const direct=require('../assets/international-direct-payment-terms.js');
+const policy={schema:'ownly-launch-marginal-fee-v1',version:'ownly-launch-fees-v1-r7',catalog_revision:7,currency:'usd',period:'calendar_month_utc',month_basis:'first_durable_capture_attempt_utc',volume_basis:'net_captured_after_discounts',refund_volume_policy:'original_month_net',bands:[{up_to_cents:100000,basis_points:1900},{up_to_cents:500000,basis_points:1200},{up_to_cents:null,basis_points:800}],fixed_cents:0,processing_included:false,rounding:'cumulative_nearest_cent_half_up'};
+const limits={version:'launch-commerce-v1',max_discount_bps:5000,min_effective_per_minute_cents:100,promotions_enabled:true};
+const fee={currency:'usd',quoted_scope:'standard_us_domestic_card',processing_included:true,rounding:'nearest_cent_half_up',version:'ownly-payments-2026-09-v2',basis_points:450,fixed_cents:30};
+const paid=[['starter','Starter',39,390],['pro','Pro',99,990],['scale','Scale',159,1590]].map(([id,name,monthly_price,annual_price])=>({id,name,monthly_price,annual_price,currency:'usd',offer_version:'subscription_v2',catalog_revision:7,billing_model:'subscription',features:['Expert website','Bookings'],feature_entitlements:{website:true,bookings:true},quantities:{chat_concurrency:1,one_to_one_call_minutes:'unlimited',creation_ai_credits:100},trial_quantities:{creation_ai_credits:0,group_participant_minutes:0}}));
+const launch={id:'launch',name:'Launch',enabled:true,billing_model:'no_subscription',monthly_price:0,annual_price:0,billing_interval:null,software_trial:null,enrollment_action:'activate',catalog_revision:7,terms_hash:'fixture-contract-hash',fee_policy:policy,commerce_limits:limits,features:['Expert website','Bookings','Human chat','Human voice','Human video','Connect owned domain','Prepaid client credit','Promotions','Website and email creation AI'],feature_entitlements:{website:true,bookings:true,chat:true,voice:true,video:true,group_sessions:false,creation_ai:true},quantities:{chat_concurrency:1,one_to_one_call_minutes:'unlimited',creation_ai_credits:0,free_intro_minutes:0,extra_pages:0}};
+const published={available:true,signup_available:true,offer_version:'subscription_v2',catalog_revision:7,plans:[launch,...paid],payment_fee_policy:fee,software_trial:{calendar_months:2,payment_method_required:true,repeat_trial:false},payout_scope:{business_countries:['US']}};
+assert.equal(offer.valid(published),true);
+assert.equal(offer.valid({...published,plans:paid}),true,'Existing three-plan offer still renders');
+assert.equal(offer.valid({...published,plans:[{...launch,monthly_price:1},...paid]}),false);
+assert.equal(offer.valid({...published,plans:[{...launch,fee_policy:{...policy,bands:[policy.bands[1],policy.bands[0],policy.bands[2]]}},...paid]}),false,'Reversed band thresholds fail closed');
+assert.equal(offer.valid({...published,plans:[{...launch,commerce_limits:{...limits,min_effective_per_minute_cents:50}},...paid]}),false);
+for(const kind of ['home','pricing','choose']){
+ const rendered=offer.render(published,kind,'annual','launch');
+ assert.match(rendered,/Pay as you earn/);assert.match(rendered,/19% on the first \$1,000/);assert.match(rendered,/12% on the next \$4,000/);assert.match(rendered,/8% on the portion above \$5,000/);assert.match(rendered,/UTC calendar month/);assert.match(rendered,/Stripe processing.*separately/);
+ assert.match(rendered,/purchased credits only/);assert.doesNotMatch(rendered.match(/<article[^>]+data-ob-plan-card="launch"[\s\S]*?<\/article>/)[0],/Billed once yearly/);
+}
+const configured={...launch,commerce_limits:{...limits,max_discount_bps:2500,min_effective_per_minute_cents:175}};
+assert.match(offer.launchLimitsText(configured),/up to 25%/);assert.match(offer.launchLimitsText(configured),/prepaid credit and session promotions together cannot exceed 25%/);assert.match(offer.launchLimitsText(configured),/\$1.75\/minute/);
+const usage=offer.usage({managed:true,one_to_one:{limit_mode:'unlimited',unit:'call_minutes',used_minutes:0,reserved_minutes:0},group:{limit_mode:'limited',included_minutes:0,used_minutes:0,reserved_minutes:0,remaining_minutes:0}},launch);
+assert.doesNotMatch(usage,/renew|trial allowance|Group participant-minutes/);
+const signup=offer.render(published,'signup','annual','launch');
+assert.match(signup,/No monthly subscription/);assert.doesNotMatch(signup,/Renews automatically|payment method is required|after your 2-month trial|\$0\/year/);
+assert.doesNotMatch(offer.render({...published,plans:[{...launch,enabled:false},...paid]},'pricing'),/Launch unavailable|data-ob-plan-card="launch"/);
+assert.doesNotMatch(offer.render({...published,plans:[{...launch,enabled:false},...paid]},'review','monthly','starter'),/data-ob-signup-plan="launch"/);
+assert.equal(offer.annualSaving(published),true,'No-subscription plan does not influence paid annual savings');
+const articles=content.resolvePosts({prices:{$commercial:'planPrices'},trial:{$commercial:'trialSummary'},example:{$commercial:'paymentExampleSummary',amountCents:10000,count:1}},published);
+assert.match(articles.prices,/Launch: \$0 per month, no monthly subscription/);assert.match(articles.trial,/Launch has no monthly subscription/);assert.match(articles.example,/Paid subscription plan example only/);
+const snapshot={schema:'ownly-launch-direct-payment-v1',charge_type:'direct',fee_policy:policy};
+assert.deepEqual(direct.quote(snapshot,50000),{direct:true,available:false,marginal:true});
+assert.equal(direct.quote({schema:'ownly-launch-direct-payment-v1'},50000).available,false,'Malformed Launch policy cannot fall back to a legacy payout estimate');
+
+const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+function section(start,end){const a=html.indexOf(start);assert(a>=0,start);const b=html.indexOf(end,a+start.length);assert(b>a,end);return html.slice(a,b);}
+const state={selected:'launch',interval:'monthly',current:paid[1],plans:published.plans,billing:{offer_version:'subscription_v2',current_plan:paid[1],plans:published.plans,subscription:{status:'active',stripe_subscription_id:'sub_fixture',current_period_end:1900000000}}};
+let apiCalls=[],checkoutCalls=[],confirms=[],failNext=false,sequence=0;
+const context={window:{OB_SUBSCRIPTION_OFFER:offer},planState:state,planDefaults:paid,plansById:plans=>Object.fromEntries(plans.map(p=>[p.id,p])),esc:value=>String(value??''),readUserSnapshot:()=>({id:'expert_fixture'}),token:()=> 'fixture-token',crypto:{randomUUID:()=>`operation-${++sequence}`},confirmModal:async value=>{confirms.push(value);return true;},toastOk:()=>{},toastErr:()=>{},refreshBillingUi:async()=>state.billing,openSubscriptionCheckout:async(...args)=>checkoutCalls.push(args),obJson:async(path,options)=>{apiCalls.push({path,body:options.body});if(failNext){failNext=false;throw new Error('Unknown outcome');}return {requires_checkout:false,enrollment:{status:'scheduled'},scheduled:true};},document:{querySelectorAll:()=>[]}};
+vm.createContext(context);
+vm.runInContext(section('  function planPriceText(p, interval){','  function billingAttentionHtml(sub){')+section('  var launchEnrollmentAttempt=null;','  window.obSubmitPlanChange = function(){'),context);
+await context.handlePlanSave();
+assert.equal(apiCalls[0].path,'/api/billing/launch');assert.equal(apiCalls[0].body.expected_catalog_revision,7);assert.equal(apiCalls[0].body.terms_hash,launch.terms_hash);
+assert.match(confirms[0].body,/existing paid benefits continue/);assert.equal(checkoutCalls.length,0);assert.equal(state.billing.current_plan.id,'pro','Scheduling does not locally replace current paid terms');
+apiCalls=[];failNext=true;await assert.rejects(()=>context.activateLaunchPlan(launch),/Unknown outcome/);await context.activateLaunchPlan(launch);assert.equal(apiCalls[0].body.operation_id,apiCalls[1].body.operation_id,'Unknown outcomes reconcile the same operation');
+state.billing={offer_version:'subscription_v2',current_plan:launch,plans:published.plans,commercial_plan:{billing_model:'no_subscription',enrollment:{status:'active',catalog_revision:6},fee_policy:{...policy,bands:[{up_to_cents:100000,basis_points:1800},...policy.bands.slice(1)]},commerce_limits:limits},subscription:{status:'not_required'}};state.current=launch;state.selected='pro';apiCalls=[];
+await context.handlePlanSave();assert.equal(checkoutCalls.length,1);assert.equal(checkoutCalls[0][0],'pro');assert.equal(apiCalls.length,0,'Launch-to-paid uses ordinary checkout and keeps Launch until provider confirmation');
+const management=context.newOfferManagementHtml(state.billing);assert.match(management,/18% on the first/);assert.match(management,/Accepted catalog revision 6/);assert.doesNotMatch(management,/Cancel subscription|Manage billing/);
+state.selected='launch';await context.handlePlanSave();assert.equal(apiCalls.length,0,'Already active Launch is idempotent without checkout');
+
+let principal={id:'expert_fixture'},credential='fixture-token';const elements={};
+for(const ch of ['chat','voice','video'])elements['rate-'+ch]={value:'0.75',setCustomValidity(value){this.error=value;},setAttribute(){}};
+for(const ch of ['chat','voice','video'])elements['rp-'+ch]={closest:()=>null};
+const rateContext={window:{OB_CLIENT_CONTEXT:{token:()=>credential},OB_RATE_POLICY:{explicit:value=>Number(value)}},sessionStorage:{getItem:key=>key==='ob_u'?JSON.stringify(principal):null},localStorage:{getItem:()=>null},document:{getElementById:id=>elements[id]||null,querySelectorAll:()=>[]}};
+vm.createContext(rateContext);vm.runInContext(section('function obRateCommerceOwner(){','function validateExpertRateInputs()'),rateContext);
+rateContext.obApplyRateCommercePolicy({expert_id:'expert_fixture',minimum_rate_cents:100,commerce_limits:limits});rateContext.updateRatePreview('chat');assert.match(elements['rate-chat'].error,/\$1.00/);assert.equal(elements['rate-chat'].min,'1');
+elements['rate-chat'].value='1.00';rateContext.updateRatePreview('chat');assert.equal(elements['rate-chat'].error,'');
+rateContext.obApplyRateCommercePolicy({expert_id:'expert_fixture',minimum_rate_cents:175,commerce_limits:configured.commerce_limits});rateContext.updateRatePreview('chat');assert.match(elements['rate-chat'].error,/\$1.75/);
+principal={id:'other_expert'};assert.equal(rateContext.obCurrentRateCommercePolicy(),null,'Rate policy cannot leak across principals');
+console.log('PASS Launch presentation, accepted terms, scheduling, operation reconciliation, checkout isolation and authoritative rate limits');

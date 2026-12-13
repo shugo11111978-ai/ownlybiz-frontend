@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+import {elementRange} from '../lib/build-expert-shell.mjs';
+const require=createRequire(import.meta.url),{chromium}=require(process.env.OWNLYBIZ_PLAYWRIGHT_PATH||'playwright');
+const source=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8'),range=elementRange(source,'view-3');
+const css=[...source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map(m=>m[1]).join('\n')+'\n'+fs.readFileSync(new URL('../assets/marketplace-workspace.css',import.meta.url),'utf8');
+const workspace=fs.readFileSync(new URL('../assets/marketplace-workspace.js',import.meta.url),'utf8');
+const output=process.env.OWNLYBIZ_SYNTHETIC_RENDER_DIR;
+assert(output&&path.isAbsolute(output)&&fs.statSync(output).isDirectory(),'reviewed empty local artifact directory required');assert.equal(fs.readdirSync(output).length,0,'never overwrite prior visual evidence');
+const browser=await chromium.launch({headless:true,...(process.env.OWNLYBIZ_CHROME_PATH?{executablePath:process.env.OWNLYBIZ_CHROME_PATH}:{})});
+try{
+ for(const [label,width,height] of [['desktop',1440,1000],['mobile',390,844]]){
+  const context=await browser.newContext({viewport:{width,height}});const page=await context.newPage();
+  await context.route('**/*',route=>route.request().isNavigationRequest()&&route.request().url().startsWith('http://localhost/')?route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><style>'+css+'</style></head><body class="ob-ui-light">'+source.slice(range.start,range.end)+'</body></html>'}):route.abort());
+  await page.goto('http://localhost/dash/synthetic/overview');
+  await page.evaluate(()=>{
+   window.qa={authorized:true,writes:[],financeClosed:0,events:[]};document.getElementById('view-3').classList.add('active');
+   const panel=document.createElement('section');panel.id='db-panel-marketplace';panel.className='db-tab-panel';panel.innerHTML='<div class="db-content"><div id="ob-marketplace-dashboard-root"><section id="ob-marketplace-setup"><h2>Marketplace setup</h2></section><div class="ob-mp-dash-head"><h2>Reader profiles</h2></div><div id="ob-mp-new-wrap"></div><div class="ob-mp-mini-list"></div></div></div>';document.querySelector('#view-3 .db-main').append(panel);
+   window.dbNav=(element,panel)=>{const before=new CustomEvent('ownlybiz:before-dashboard-panel-change',{cancelable:true,detail:{to:panel}});if(!dispatchEvent(before))return false;document.querySelectorAll('#view-3 .db-tab-panel').forEach(n=>n.classList.toggle('active',n.id==='db-panel-'+panel));history.pushState({},'', '/dash/synthetic/'+panel+location.search);document.getElementById('db-page-title').textContent=panel;dispatchEvent(new CustomEvent('ownlybiz:dashboard-panel-changed',{detail:{to:panel}}));return true;};
+   window.OB_MARKETPLACE_FINANCE={closeAll(){qa.financeClosed++;}};
+   window.OB_MARKETPLACE_PREPARATION={mountOwnerAt(host){host.textContent='Synthetic granted service controls';return {dispose(){}};}};
+   window.addEventListener('ownlybiz:workspace-changed',e=>qa.events.push(e.detail));
+   window.fixture={settings:{expert_id:'synthetic-owner',enabled:true,website_enabled:false,website_published:false,website_revision:1},experts:[{id:'reader-fixture',display_name:'Synthetic Reader',status:'active'}]};
+   window.config={isCurrent:()=>qa.authorized,api:async(path,options)=>{if(options?.method){qa.writes.push({path,body:options.body});return {settings:{...fixture.settings,website_enabled:options.body.website_enabled,website_published:options.body.website_enabled,website_revision:2}};}return {memberships:[]};},refresh(data){OB_MARKETPLACE_WORKSPACE.mount(data,config);},saved(result){fixture.settings=result.settings;OB_MARKETPLACE_WORKSPACE.mount(fixture,config);}};
+  });
+  await page.addScriptTag({content:workspace});await page.evaluate(()=>OB_MARKETPLACE_WORKSPACE.mount(fixture,config));
+  assert.equal(await page.evaluate(()=>OB_MARKETPLACE_WORKSPACE.context().workspace),'marketplace');assert.equal(await page.locator('#ob-main-workspace-switch').count(),1);
+  assert.equal(await page.evaluate(()=>qa.writes.length),0,'grant/view selection never publishes');
+  await page.screenshot({path:path.join(output,label+'-marketplace.png'),fullPage:false});
+  await page.getByRole('button',{name:'My Practice',exact:true}).click();assert.equal(await page.evaluate(()=>OB_MARKETPLACE_WORKSPACE.context().workspace),'practice');
+  await page.screenshot({path:path.join(output,label+'-practice.png'),fullPage:false});
+  await page.getByRole('button',{name:'Marketplace',exact:true}).click();await page.evaluate(()=>OB_MARKETPLACE_WORKSPACE.show('website'));
+  await page.screenshot({path:path.join(output,label+'-website.png'),fullPage:false});
+  await page.evaluate(()=>{dbNav(null,'bookings');});assert.equal(await page.evaluate(()=>OB_MARKETPLACE_WORKSPACE.context().workspace),'marketplace');assert.match(await page.locator('#db-page-title').textContent(),/^Marketplace/);
+  await page.evaluate(()=>OB_MARKETPLACE_WORKSPACE.select('practice',true));await page.goBack();assert.equal(await page.evaluate(()=>OB_MARKETPLACE_WORKSPACE.context().workspace),'marketplace','back restores explicit mode');
+  await page.evaluate(()=>{OB_MARKETPLACE_WORKSPACE.select('marketplace',true);OB_MARKETPLACE_WORKSPACE.show('website');});
+  await page.locator('#mpw-website-enabled').check();
+  assert.equal(await page.evaluate(()=>{const toggle=document.getElementById('mpw-website-enabled');const changed=structuredClone(fixture);changed.experts[0].is_online=false;return OB_MARKETPLACE_WORKSPACE.retainEdits(changed)&&toggle===document.getElementById('mpw-website-enabled')&&toggle.checked;}),true,'background authority refresh keeps unsaved owner form nodes');
+  page.once('dialog',dialog=>dialog.dismiss());await page.goBack();assert.equal(await page.evaluate(()=>OB_MARKETPLACE_WORKSPACE.context().workspace),'marketplace','denied Back keeps workspace and edits');assert.equal(await page.locator('#mpw-website-enabled').isChecked(),true);
+  page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'My Practice',exact:true}).click();assert.equal(await page.evaluate(()=>OB_MARKETPLACE_WORKSPACE.context().workspace),'marketplace','unsaved work can cancel switch');
+  await page.getByRole('button',{name:'Save live website choice',exact:true}).click();await page.waitForFunction(()=>qa.writes.length===1);assert.deepEqual(await page.evaluate(()=>qa.writes[0].body),{website_enabled:true,expected_website_revision:1});
+  await page.evaluate(()=>{qa.authorized=false;OB_MARKETPLACE_WORKSPACE.clear();});assert.equal(await page.locator('#ob-main-workspace-switch').count(),0);assert.equal(await page.locator('#mpw-mode-nav').count(),0);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'no horizontal viewport overlap');
+  await context.close();
+ }
+ console.log(JSON.stringify({status:'PASS',viewports:2,captures:6,scope:'source module with synthetic identities and lifecycle adapter; no hosted or media acceptance'}));
+}finally{await browser.close();}

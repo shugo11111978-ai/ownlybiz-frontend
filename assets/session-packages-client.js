@@ -636,7 +636,7 @@
     if (!root.confirm('Cancel this appointment? If it has not started, the session credit returns to this package.')) return;
     var generation = state.generation; state.busy.add(bookingId);
     try {
-      await request('/api/bookings/' + encodeURIComponent(bookingId) + '/status', 'PUT', { status: 'cancelled' }, operation);
+      await request('/api/bookings/' + encodeURIComponent(bookingId) + '/status', 'PUT', { status: 'cancelled', expected_scheduled_at: Number(booking.scheduled_at) }, operation);
       if (generation !== state.generation) return;
       await loadPurchases(); if (byId('account-status')) byId('account-status').textContent = 'Cancellation processed. The displayed session balance is confirmed by the server.';
     } catch (error) { if (generation === state.generation && !error.detached && byId('account-status')) byId('account-status').textContent = (error.message || 'Cancellation could not be confirmed.') + ' Refresh to check the appointment before retrying.'; }

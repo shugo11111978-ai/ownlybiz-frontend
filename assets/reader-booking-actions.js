@@ -40,7 +40,7 @@
     detail.textContent=action==='move'?'Choose the new date and time in '+(booking.scheduled_timezone||'the original booking timezone')+'. Your current appointment stays in place until the change is confirmed.':'Cancelling removes this appointment from the schedule.';
     if(client){
       const when=localTime(booking.scheduled_at);
-      detail.textContent=action==='move'?'Your appointment on '+when+' stays in place until you save a new time.':
+      detail.textContent=action==='move'?'Your appointment on '+when+' will be replaced when you save. The new time may need expert approval. Check the status before you join.':
         'You’re cancelling the appointment on '+when+'. '+(booking.credit_mode==='session_package'?'Your session credit will return to your package.':'You’ll need to book again if you change your mind.');
     }
     form.append(heading,detail);let date,time;
@@ -95,7 +95,7 @@
     form.onsubmit=async function(event) {
       event.preventDefault();if(busy||submit.disabled||!current()||!form.reportValidity())return;
       const body=action==='move'?{scheduled_date:date.value,scheduled_time:time.value,expected_scheduled_at:Number(booking.scheduled_at)}:{status:'cancelled'};
-      if(client)body.expected_scheduled_at=Number(booking.scheduled_at);
+      body.expected_scheduled_at=Number(booking.scheduled_at);
       const serialized=JSON.stringify(body);
       if(lastBody!==serialized){lastBody=serialized;retryKey=crypto.randomUUID();}
       busy=true;keep.disabled=true;submit.disabled=true;if(date){date.disabled=true;time.disabled=true;}

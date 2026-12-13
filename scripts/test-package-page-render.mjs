@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+const {renderExpertFirstPaint}=require('../lib/expert-render');
+const source=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const result={slug:'expert',expert:{name:'Example consultant',title:'Business consultant',chat_pm:5,voice_pm:6,video_pm:7}};
+const page={page:'book',canonicalPath:'/book'};
+const normal=renderExpertFirstPaint(result,page,[page]);
+assert.match(normal,/Chat/);assert.match(normal,/Voice call/);assert.match(normal,/Video session/);
+const linked=renderExpertFirstPaint(result,page,[page],{packageLink:true});
+assert.match(linked,/<h1>Package details<\/h1>/);
+assert.match(linked,/Loading your selected package/);
+assert.doesNotMatch(linked,/<h2>(?:Chat|Voice call|Video session)<\/h2>/);
+assert.doesNotMatch(source,/:is\([^\n]*\.book-inner h1[^\n]*font-size:clamp\(46px,6vw,78px\)/,'booking headings do not inherit editorial hero sizing');
+assert.match(source,/#view-4 #ep-book \.book-inner>h1\{\s*font-family:[^;]+;\s*font-size:clamp\(28px,5vw,34px\)!important;/);
+console.log('PASS dedicated package SSR, unchanged regular booking SSR, compact native heading authority.');

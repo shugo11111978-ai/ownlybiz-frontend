@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url),publicSite=require('../lib/expert-public.js'),render=require('../lib/expert-render.js');
+const owner={id:'synthetic-owner',user_id:'synthetic-owner',slug:'fixture',name:'Synthetic Practice',website_published:1,bio:'SOLO_OWNER_INTRO',rate_chat:3,website_content:{pages:{about:true,services:true,reviews:true,contact:true},ai_pages:[{slug:'guide',title:'Shared guide',published:true,show_in_nav:true,sections:[{type:'story',body:'SHARED_CONTENT'}]}]}};
+function expert(enabled,count=1,revision=1){return {...owner,marketplace_public:{enabled,settings:{enabled:true,website_enabled:enabled,website_published:enabled,website_revision:revision,public_label:'Reader directory',intro_text:'Choose a reader'},experts:Array.from({length:count},(_,i)=>({id:'reader-'+i,display_name:'Synthetic Reader '+i,status:'active',bio:'READER_CONTENT',is_online:true}))}};}
+function html(value,key){const pages=publicSite.publishedPublicPages(value);const page=pages.find(item=>item.page===key);assert(page);return render.renderExpertFirstPaint({expert:value,profile:{expert:value}},page,pages);}
+for(const count of [0,1]){
+ const value=expert(true,count);for(const key of ['home','book','services','experts']){const content=html(value,key);assert.match(content,/<h1>Reader directory<\/h1>/);assert.doesNotMatch(content,/SOLO_OWNER_INTRO|\$3\.00 per minute/);if(count)assert.match(content,/href="\/experts\/reader-0"/);else assert.match(content,/No reader profiles are published yet/);}
+ assert.equal(publicSite.publishedPublicPages(value).filter(page=>page.page==='expert-profile').length,count);
+}
+const solo=expert(false),market=expert(true);assert.match(html(solo,'home'),/SOLO_OWNER_INTRO/);assert.doesNotMatch(html(solo,'home'),/Reader directory|READER_CONTENT/);assert.equal(publicSite.publishedPublicPages(solo).some(page=>page.page==='expert-profile'),false);
+for(const value of [solo,market]){const content=html(value,'ai-guide');assert.match(content,/SHARED_CONTENT/);assert.equal((content.match(/href="\/guide"/g)||[]).length,1,'shared content has one canonical nav entry');}
+assert.match(html(market,'expert-profile'),/READER_CONTENT/);assert.equal(publicSite.publishedPublicPages(market).find(page=>page.page==='experts').showInNav,false,'directory alias does not duplicate primary nav');
+let current=solo,outage=false,calls=0;const resolver=publicSite.createExpertResolver({backend:'https://synthetic.invalid',fetchImpl:async()=>{calls++;return outage?{status:503,ok:false,json:async()=>({})}:{status:200,ok:true,json:async()=>({expert:current})};}});
+const req={url:'/fixture',headers:{host:'ownlybiz.com'}};
+assert.equal((await resolver.resolve(req)).expert.marketplace_public.enabled,false);current=expert(true,1,2);assert.equal((await resolver.resolve(req)).expert.marketplace_public.enabled,true,'a previously solo response cannot suppress new activation/publication');current=expert(false,1,3);assert.equal((await resolver.resolve(req)).expert.marketplace_public.enabled,false,'unpublish takes effect without waiting for cache TTL');outage=true;assert.equal((await resolver.resolve(req)).state,'unavailable','initial authority outage cannot return prior-mode stale payload');assert.equal(calls,4);
+console.log(JSON.stringify({status:'PASS',scope:'synthetic source first-paint and authority resolver',readerCounts:[0,1],modes:2,network:'mocked only'}));

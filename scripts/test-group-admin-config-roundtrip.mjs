@@ -1,0 +1,18 @@
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const start=html.indexOf('  var groupAdminConfig=null;');
+const end=html.indexOf('  window.obSaveGroupAdminSettings=',start);
+const context=vm.createContext({esc:value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')});
+vm.runInContext(html.slice(start,end),context);
+const defaults=context.renderGroupSettingsCard({});
+const stored=JSON.parse(JSON.stringify(context.groupAdminConfig));
+const stringReload=context.renderGroupSettingsCard({group_credit_config_json:JSON.stringify(stored)});
+const parsedReload=context.renderGroupSettingsCard({group_credit_config_json:stored});
+assert.equal(parsedReload,stringReload,'The effective settings API returns parsed JSON and must render the saved configuration');
+assert.equal(parsedReload,defaults);
+assert.notEqual(context.groupAdminConfig,stored,'UI state must not mutate its authoritative API input');
+assert.match(context.renderGroupSettingsCard({group_credit_config_json:'{bad json'}),/could not be read/);
+assert.match(context.renderGroupSettingsCard({group_credit_config_json:{packs:'invalid'}}),/could not be read/);
+console.log(JSON.stringify({status:'PASS',absentDefaults:true,stringAndParsedRoundtrip:true,invalidConfigurationFailsClosed:true}));

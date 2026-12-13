@@ -7,9 +7,9 @@ This file exists to help future developers, operators, and AI agents distinguish
 | Environment | Frontend | Backend |
 | --- | --- | --- |
 | Production | https://ownlybiz.com | https://ownlybiz-backend-production.up.railway.app |
-| Production expert example | https://ownlybiz.com/liran1 | production backend above |
-| Production subdomain example | https://liran1.ownlybiz.com | production backend above |
-| Production custom domain example | https://lunapsychics.online | production backend above |
+| Production expert example | https://ownlybiz.com/{expert-slug} | production backend above |
+| Production subdomain example | https://{expert-slug}.ownlybiz.com | production backend above |
+| Production custom domain | An explicitly configured Expert-owned domain | production backend above |
 | Staging frontend | Vercel preview/staging URL | staging backend below |
 | Staging backend | n/a | https://victorious-wisdom-production-a6b0.up.railway.app |
 
@@ -18,7 +18,7 @@ Note: the staging Railway hostname includes the word `production`. Treat the URL
 ## Current Production Architecture
 
 - Production uses Redis for realtime bus, presence, and background tasks.
-- Production uses a Postgres primary/shadow layer with SQLite fallback still present.
+- PostgreSQL remains authoritative; the compatible SQLite store must be preserved.
 - Production storage mode is expected to be `postgres-primary-hybrid`.
 - Stripe may intentionally be configured with Stripe test keys while the product is being tested, but that is not the same as staging payment bypass.
 

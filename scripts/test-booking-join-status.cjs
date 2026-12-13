@@ -20,7 +20,7 @@ function harness(){
     document:{getElementById:id=>id==='ob-booking-join-status'?status:id==='booking-join-overlay'?{firstElementChild:panel}:{}},
     authToken:()=>token,bookingController:{card:null,view:null,error:'',data:null},
     bookingCard:()=>card,bookingHeading:(_card,text)=>{seen.push(text);return{};},bookingCopy:()=>{},
-    bookingActions:()=>({appendChild(){}}),bookingButton:()=>({}),renderBookingLogin:()=>seen.push('Sign in to confirm payment'),
+    bookingActions:()=>({appendChild(){}}),bookingButton:()=>({}),renderBookingLogin:()=>seen.push('Sign in to view your booking'),
     renderBookingUnavailable:()=>seen.push('Payment window not open'),renderBookingAuthorization:()=>seen.push('Payment required'),
     bookingMediaChannel:()=>'',renderBookingMediaPreflight:()=>seen.push('Device prerequisite'),focusElement(){},
     authorizationPolicy:{copy:()=> 'Approved'},retryCancellationRecovery(){},
@@ -34,13 +34,16 @@ const waiting=(scheduled=now)=>({status:'waiting',booking:{id:'synthetic-booking
 (async()=>{
   const h=harness(),r=h.context;
   assert.equal(r.bookingJoinStatus(null,now),'Checking your booking securely...');
-  assert.match(r.bookingJoinStatus(waiting(now+3600000),now),/^Your appointment is scheduled for /);
+  assert.match(r.bookingJoinStatus(waiting(now+3600000),now),/^Reopen this link at your appointment time/);
   assert.doesNotMatch(r.bookingJoinStatus(waiting(now+3600000),now),/Waiting for the expert/);
   assert.match(r.bookingJoinStatus(waiting(now),now),/^Waiting for the expert/);
   assert.match(r.bookingJoinStatus(waiting(now-3600000),now),/^Waiting for the expert/);
-  const ms=waiting();ms.booking.scheduled_at=now+3600000;assert.match(r.bookingJoinStatus(ms,now),/^Your appointment is scheduled for /);
+  const ms=waiting();ms.booking.scheduled_at=now+3600000;assert.match(r.bookingJoinStatus(ms,now),/^Reopen this link at your appointment time/);
   for(const status of ['pending','active','started','settling','ended','cancelled','failed','declined','expired','no_show','unknown'])
     assert.equal(r.bookingJoinStatus({status,booking:{credit_mode:'session_package'}},now),'','lifecycle card owns '+status);
+  const closed=waiting();closed.booking.start_eligibility={closes_at:123,server_now:123};
+  assert.equal(r.bookingLifecycleState(closed).status,'closed');
+  assert.equal(r.bookingJoinStatus(closed,now),'','a closed appointment cannot ask the client to wait');
   const minute={status:'waiting',booking:{credit_mode:'minute',scheduled_at:now/1000}};
   assert.equal(r.bookingJoinStatus(minute,now),'','unverified minute readiness is not waiting for expert');
   r.bookingController.view={required:true,ready:false};assert.equal(r.bookingJoinStatus(minute,now),'');
@@ -67,13 +70,13 @@ const waiting=(scheduled=now)=>({status:'waiting',booking:{id:'synthetic-booking
   assert.equal(h.status.textContent,'Checking your booking securely...','changed owner never retains prior booking copy');
   h.resolve(waiting());await changedOwner;assert.equal(h.status.textContent,'Checking your booking securely...','stale owner does not publish a new status');h.owns(true);
   assert.match(block(html,'  function renderActiveBookingMediaGate(','  function refreshScheduledBookingMediaUi('),/renderBookingJoinStatus\(data\)/);
-  assert.match(block(html,'  function renderBookingLifecycleCard(','  function applyBookingLifecycle('),/renderBookingJoinStatus\(null,\{hide:true\}\)/);
+  assert.match(block(html,'  function renderBookingLifecycleCard(','  function applyBookingLifecycle('),/renderBookingJoinStatus\(null,\{hide:true,lifecycle:true\}\)/);
   assert(html.includes('id="ob-booking-join-status" role="status" aria-live="polite"'));
   for(const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)){
     if(/\b(?:src=|type=["']application\/ld\+json)/i.test(match[0].split('>')[0]))continue;
     if(match[1].trim())new vm.Script(match[1]);
   }
   assert.equal(hash(fs.readFileSync(file)),initialHash,'test never modifies its candidate source');
-  console.log(JSON.stringify({status:'PASS',stateCases:28,worktreeWrites:0,networkCalls:0,
+  console.log(JSON.stringify({status:'PASS',stateCases:30,worktreeWrites:0,networkCalls:0,
     checks:'loading; early and due package booking; paid/free readiness; login; fetch failure; terminal/media status ownership; no background flicker or repeated announcements; new-owner loading; release-retry status; inline syntax'}));
 })().catch(error=>{console.error(error);process.exitCode=1;});

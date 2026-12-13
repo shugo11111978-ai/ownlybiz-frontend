@@ -19,3 +19,7 @@ The AST test accepts `OWNLYBIZ_ACORN_PATH`. The receipt integration test require
 ## Releases
 
 Keep production and staging API bindings separate. Test a proposed change before a release. Record the accepted commit, hosted deployment and verification together. Production changes require explicit release authorization. Consult [deployment guidance](DEPLOYMENT_GUARDRAILS.md) before deployment.
+
+## Routine updates
+
+Start at the last accepted main commit and keep the change focused. Test the affected roles and routes on staging. Use the same changes in production with its own service settings. Verify the recovery point before release and confirm the live version afterwards. Fast-forward main to the accepted release and record the deployed IDs. Rehearse a worker handover only when a change needs one.

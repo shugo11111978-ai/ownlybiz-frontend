@@ -9,9 +9,9 @@ const timezones=fs.readFileSync(new URL('../assets/group-timezones.js',import.me
 // These pure modules precede the group script in the real application. Load
 // their actual sources so draft estimates and checkout ownership use production
 // behavior; omitting the terms helper aborts draft navigation in this fixture.
-const paymentModules=['international-direct-payment-terms.js','stripe-payment-context.js','stripe-payment-client.js']
+const workspaceModules=['international-direct-payment-terms.js','stripe-payment-context.js','stripe-payment-client.js','expert-call-alerts.js']
   .map(file=>fs.readFileSync(new URL('../assets/'+file,import.meta.url),'utf8')).join('\n');
-const code=paymentModules+'\n'+timezones+'\n'+source.match(/<script id="ownlybiz-group-session-feature-20260528">([\s\S]*?)<\/script>/)[1];
+const code=workspaceModules+'\n'+timezones+'\n'+source.match(/<script id="ownlybiz-group-session-feature-20260528">([\s\S]*?)<\/script>/)[1];
 const artifactDir=process.env.GROUP_UI_ARTIFACTS||path.resolve('qa-artifacts/group-workspace-ui');
 fs.mkdirSync(artifactDir,{recursive:true});
 const engine=process.env.OWNLYBIZ_BROWSER==='webkit'?webkit:chromium;
@@ -37,6 +37,7 @@ async function fixture(role='expert',url='/dash/expert/group-sessions'){
     window.setInterval=fn=>{qa.timers.push(fn);return qa.timers.length;};
     window.toast=(message)=>{qa.toast=message;};
     window.dbNav=()=>true;
+    window.obAuthStorageIsSessionOnly=()=>false;
     window.OWNLYBIZ_API_URL='https://fixture.invalid';
     localStorage.clear();sessionStorage.clear();
     if(role!=='guest'){localStorage.setItem('ob_t','token-'+role);localStorage.setItem('ob_u',JSON.stringify({id:role+'-1',role,name:'Alex',slug:'expert'}));}
@@ -124,6 +125,10 @@ try{
   await page.getByRole('button',{name:'Usage & credits',exact:true}).click();
   assert.equal(await page.getByRole('button',{name:'Usage & credits',exact:true}).getAttribute('aria-pressed'),'true');
   assert.equal(await page.getByRole('heading',{name:'Usage & credits',exact:true}).count(),1);
+  // A forced status refresh waits for the in-flight status request, then re-reads.
+  assert.deepEqual(await page.evaluate(()=>__qa.pendingTabRequests.map(request=>request.path)),['/api/group-sessions/me/drafts','/api/group-sessions/me/status','/api/group-credits/me']);
+  await page.evaluate(()=>__qa.pendingTabRequests.find(request=>request.path==='/api/group-sessions/me/status').resolve());
+  await page.waitForFunction(()=>__qa.pendingTabRequests.length===4);
   assert.deepEqual(await page.evaluate(()=>__qa.pendingTabRequests.map(request=>request.path)),['/api/group-sessions/me/drafts','/api/group-sessions/me/status','/api/group-credits/me','/api/group-sessions/me/status']);
   await page.evaluate(()=>{
     __qa.pendingTabRequests.find(request=>request.path==='/api/group-credits/me').resolve();
@@ -133,7 +138,6 @@ try{
   await page.evaluate(()=>{
     __qa.holdTabPaths.clear();
     __qa.pendingTabRequests.find(request=>request.path==='/api/group-sessions/me/drafts').resolve();
-    __qa.pendingTabRequests.find(request=>request.path==='/api/group-sessions/me/status').resolve();
   });
   assert.equal(await page.getByRole('button',{name:'Usage & credits',exact:true}).getAttribute('aria-pressed'),'true');
   assert.equal(await page.getByRole('heading',{name:'Usage & credits',exact:true}).count(),1);

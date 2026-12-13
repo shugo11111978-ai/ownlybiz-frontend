@@ -11,6 +11,8 @@ function section(from, to) {
   return feature.slice(a, b);
 }
 const code = [section('  function api(path, opts){', '  function esc(value){'),
+  section('  function currentUser(){', '  function groupWorkspaceQuery(){'),
+  section('  function liveIcon(name){','  function liveToolbar('),
   section('  function renderPublicLoading(){', '  window.obGroupJoinPublicRoom ='),
   section('  function capturePublicContext(){', '  window.obGroupBootPublicRoute = bootPublicRoute;')].join('\n');
 const browser = await chromium.launch({headless:true,...(process.env.OWNLYBIZ_CHROME_PATH ? {executablePath:process.env.OWNLYBIZ_CHROME_PATH} : {})});
@@ -88,7 +90,8 @@ try {
   for(const first of [{status:409,body:{code:'payment_confirmation_pending',error:'Processing'}},{status:503,body:{error:'Retry later'}},{status:408},{status:429},{network:true}]) {
     await fixture([first,{status:200}]);
     await page.evaluate(()=>__qa.release());
-    await page.locator('#ob-group-join-room-btn').waitFor();
+    await page.getByText(/Your seat is confirmed.*host will open/).waitFor();
+    assert.equal(await page.locator('#ob-group-join-room-btn').count(),0,'A scheduled room cannot be joined before the host opens it');
     assert.deepEqual(await page.evaluate(()=>({calls:__qa.calls,waits:__qa.waits,toasts:__qa.toasts})),{calls:2,waits:[900],toasts:['Ticket confirmed.']});
     assert.equal(await page.locator('#ob-group-payment-status').count(),0);
   }
@@ -96,7 +99,8 @@ try {
   for(const status of ['pending_payment','approved_pending_payment']) {
     await fixture([{status:200,body:{success:true,registration:{status,payment_status:'processing'}}},{status:200}]);
     await page.evaluate(()=>__qa.release());
-    await page.locator('#ob-group-join-room-btn').waitFor();
+    await page.getByText(/Your seat is confirmed.*host will open/).waitFor();
+    assert.equal(await page.locator('#ob-group-join-room-btn').count(),0,'A scheduled room cannot be joined before the host opens it');
     assert.deepEqual(await page.evaluate(()=>({calls:__qa.calls,waiting:__qa.waitingStates,toasts:__qa.toasts})),{calls:2,waiting:[{toasts:[],checkout:'checkout'}],toasts:['Ticket confirmed.']});
   }
   results.push('native 200 pending registration keeps callback and silence until paid confirmation');

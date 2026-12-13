@@ -261,6 +261,7 @@
   var initialProtected = 'AT AX BE BG CY CZ DE DK EE ES FI FR GF GP GR HR HU IE IS IT LI LT LU LV MF MQ MT NL NO PL PT RE RO SE SI SK YT GB'.split(' ');
   var initialEarlyText = 'I ask the expert to start during my 14-day cancellation period. If I cancel after work starts, I may need to pay for the work already done. My right to cancel ends when the service is fully performed.';
 
+  var scheduledEarlyText = 'I ask the expert to start the session at the scheduled time, even if it falls within a 14-day cancellation period. If I cancel after it starts, I may need to pay for work already done. Any such right to cancel ends when the session is complete.';
   var unknownEarlyText = 'I ask the expert to start now. If I have a 14-day right to cancel, I may need to pay for work already done if I cancel. That right ends when the service is fully performed.';
 
   function buyerCountry(disclosure) {
@@ -294,7 +295,7 @@
     // A signed preview or an existing buyer declaration can supply the country. The
     // storefront, IP geolocation and browser settings cannot establish buyer residence.
     var known = countries.includes(options.buyerCountry) ? options.buyerCountry : '';
-    var earlyText = options.acknowledgementText || (known ? initialEarlyText : unknownEarlyText);
+    var earlyText = options.acknowledgementText || (options.scheduled ? scheduledEarlyText : known ? initialEarlyText : unknownEarlyText);
     var inputKey = JSON.stringify([!!options.earlyService,known,earlyText,options.restrictionText || '',options.contextKey || '']);
     var action = options.confirmButton || null;
     if (prior && prior.key === inputKey && prior.action === action) return prior.api;

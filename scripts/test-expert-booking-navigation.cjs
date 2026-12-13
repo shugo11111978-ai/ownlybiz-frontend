@@ -22,6 +22,8 @@ function fixture() {
   const counts = filters.map(button=>{const e=element();e.dataset.bookingCount=button.dataset.f;return e;});
   const calls=[], registrations={};
   const context = {console,Intl,Date:class extends Date {static now(){return NOW;}},Number,String,Object,Array,Promise,Math,encodeURIComponent,
+    location:{pathname:'/dash/trainer/bookings',search:''},URLSearchParams,
+    obAuthStorageIsSessionOnly:()=>false,obDashboardWorkspaceQuery:()=>'workspace=practice',obDashboardWorkspaceMatches:()=>true,
     setTimeout:()=>1,clearTimeout(){},sessionStorage:{getItem:()=>token},localStorage:{getItem:()=>null},
     document:{hidden:false,activeElement:null,addEventListener(){},getElementById:id=>elements[id]||null,
       querySelectorAll:selector=>selector==='.bk-filter'?filters:selector==='[data-booking-count]'?counts:[]},

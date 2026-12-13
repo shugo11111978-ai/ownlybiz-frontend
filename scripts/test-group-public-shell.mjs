@@ -15,7 +15,8 @@ await context.route('**/*',async route=>{
   const url=new URL(route.request().url()),pathname=url.pathname;
   if(pathname.startsWith('/api/')){
     let body={success:true},status=200;
-    if(['/api/group-sessions/public/rooms/valid','/api/group-sessions/public/rooms/live'].includes(pathname))body={success:true,room:{id:'valid',title:'A real full-app group shell',description:'Public group page fixture served inside the complete application.',format:'interactive',status:pathname.endsWith('/live')?'live':'scheduled',viewer_registration:pathname.endsWith('/live')?{id:'fixture-reg',status:'confirmed'}:null,visibility:'site',timezone:'UTC',duration_minutes:60,capacity_limit:20,confirmed_count:0,available_seats:20,ticket_price:0,registration_mode:'open',scheduled_start_at:1900000000,expert:{name:'QA Expert'}}};
+    if(pathname==='/api/security/config')body={success:true,security:{turnstile_actions:[]}};
+    else if(['/api/group-sessions/public/rooms/valid','/api/group-sessions/public/rooms/live'].includes(pathname))body={success:true,room:{id:'valid',title:'A real full-app group shell',description:'Public group page fixture served inside the complete application.',format:'interactive',status:pathname.endsWith('/live')?'live':'scheduled',viewer_registration:pathname.endsWith('/live')?{id:'fixture-reg',status:'confirmed'}:null,visibility:'site',timezone:'UTC',duration_minutes:60,capacity_limit:20,confirmed_count:0,available_seats:20,ticket_price:0,registration_mode:'open',scheduled_start_at:1900000000,expert:{name:'QA Expert'}}};
     else if(pathname.startsWith('/api/group-sessions/public/rooms/')){status=404;body={success:false,error:'This group session could not be found.'};}
     else if(pathname.includes('/experts/')){status=404;body={success:false,error:'Expert not found'};}
     return route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});

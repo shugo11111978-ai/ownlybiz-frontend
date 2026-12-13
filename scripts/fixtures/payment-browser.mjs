@@ -127,6 +127,7 @@ function createHarness({
   const sandbox = {
     __OB_TEST_HOOKS__: true,
     document,
+    obClientBookingId(){return new URLSearchParams(this.location.search).get('booking')||'';},
     location: { search, pathname: '/', hostname: 'staging.example', origin: 'https://staging.example', href: `https://staging.example/${search}` },
     sessionStorage: storage(session),
     localStorage: storage(),

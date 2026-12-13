@@ -235,6 +235,46 @@
       +(complete?'<a class="ob-join-primary" href="/dash">Set up my practice →</a>':canceled?'<a class="ob-join-primary" href="/pricing">Explore plans →</a>':'<button type="button" class="ob-join-primary" id="ob-join-check-status" data-join-action>Check signup status</button>'+(state.intent?'<p class="ob-join-fine">'+(state.emailSent===false?'We could not send your verification email yet. Use “Send verification email” to retry.':'If your email hasn’t arrived, check your spam folder or request another email.')+'</p><button type="button" class="ob-join-link" id="ob-join-resend" data-join-action>Send verification email</button><p><button type="button" class="ob-join-link" id="ob-join-cancel" data-join-action>Cancel signup'+(checkout&&checkout.requires_checkout===false?'':' and subscription')+'</button></p>':''))
       +'<p class="ob-join-login"><a href="/login?resume=signup">Return to login</a></p></div>';
   }
+  function showPlanDetails(){
+    var data=offer(),r=renderer(),chosen=plan(),host=el('ob-signup-experience');
+    if(!host||!chosen||!r.valid(data)||!root.obSubscriptionOfferRuntimeMatches(data))return;
+    var plans=r.publicPlans(data),rows=r.comparisonRows(data),cycle=selection().interval;
+    var dialog=document.createElement('dialog');
+    dialog.className='ob-plan-guide';
+    dialog.setAttribute('aria-labelledby','ob-plan-guide-title');
+    dialog.innerHTML='<header><div><h2 id="ob-plan-guide-title">Features and allowances</h2><p>Compare plans without changing your selection.</p></div>'
+      +'<button type="button" aria-label="Close plan details" autofocus>×</button></header>'
+      +'<div class="ob-guide-options" role="group" aria-label="Preview a plan">'+plans.map(function(p){
+        return '<button type="button">'+esc(p.name)+'</button>';
+      }).join('')+'</div><div class="ob-guide-body" tabindex="0" role="region" aria-label="Plan details"></div>';
+    var buttons=dialog.querySelectorAll('.ob-guide-options button'),body=dialog.querySelector('.ob-guide-body');
+    function preview(p){
+      buttons.forEach(function(b,i){b.setAttribute('aria-pressed',String(plans[i]===p));});
+      var price=r.noSubscription(p)?'No monthly subscription':r.money(r.amount(p,cycle))+(cycle==='annual'?' / year':' / month')+(r.trialMonths(data)>0?' after trial':'');
+      var list=rows.map(function(row){
+        var value=r.allowanceValue(row,p),label=row.id==='chat_concurrency'?'Simultaneous client chats':row.label;
+        var style=value==='Included'?' class="ob-guide-yes"':value==='Not included'?' class="ob-guide-no"':'';
+        return '<div><dt>'+esc(label)+'</dt><dd'+style+'>'+esc(value)+'</dd></div>';
+      }).join('');
+      body.innerHTML='<div class="ob-guide-price" role="status"><strong>'+esc(p.name)+'</strong><span>'+esc(price)+'</span></div>'
+        +(list?'<dl>'+list+'</dl>':'<ul>'+r.planFeatures(p,data).map(function(f){return '<li>'+esc(f)+'</li>';}).join('')+'</ul>')
+        +(Array.isArray(data.shared_core_tools)?data.shared_core_tools:[]).filter(function(t){return t&&t.label;}).map(function(t){return '<p><strong>'+esc(t.label)+'</strong> '+esc(t.description)+'</p>';}).join('')
+        +(r.noSubscription(p)?'<p>'+esc(r.launchLimitsText(p))+'</p>':'')
+        +'<p>Prices are in USD. Client payment fees apply separately.</p>';
+      body.scrollTop=0;
+    }
+    buttons.forEach(function(b,i){b.onclick=function(){preview(plans[i]);};});
+    dialog.querySelector('header button').onclick=function(){dialog.close();};
+    dialog.onclick=function(event){if(event.target===dialog)dialog.close();};
+    dialog.onclose=function(){
+      dialog.remove();
+      var trigger=el('ob-join-features');
+      if(trigger)trigger.focus({preventScroll:true});
+    };
+    preview(chosen);
+    host.appendChild(dialog);
+    dialog.showModal();
+  }
   function renderSummary(){
     var target=el('ob-join-plan-summary');if(!target)return;
     var data=offer(),r=renderer(),p=plan();
@@ -246,6 +286,7 @@
       target.innerHTML='<section class="ob-join-plan-detail"><h3>A space for your expertise.</h3><p class="ob-join-plan-caption">Apply now. After approval, choose and activate the plan that fits your practice.</p><ul class="ob-join-benefits"><li>Your own expert website</li><li>Bookings in one place</li><li>Paid chat, voice and video</li></ul><p class="ob-join-fine">No subscription or payment details are required to apply.</p></section>';
       updateButton();return;
     }
+    var restoreFeatureFocus=document.activeElement===el('ob-join-features')&&!!document.activeElement;
     var cycle=selection().interval,free=r.noSubscription(p),amount=r.amount(p,cycle);
     var paid=r.publicPlans(data).filter(function(item){return !r.noSubscription(item);});
     var trial=state.checkout&&['prepared','checkout'].indexOf(state.checkout.state)>=0&&state.checkout.subscription_plan===p.id&&state.checkout.interval===cycle?state.checkout:null;
@@ -256,10 +297,13 @@
     target.innerHTML='<h3 class="ob-join-choose-title">Choose your plan</h3><div class="ob-join-plan-cards" role="group" aria-label="Choose your plan">'+paid.map(function(item){return '<button type="button" data-join-plan="'+esc(item.id)+'" aria-pressed="'+(p.id===item.id)+'"'+(state.busy||item.enabled===false?' disabled':'')+'><span>'+esc(item.name)+'</span><strong>'+r.money(r.amount(item,cycle))+'<small>/'+(cycle==='annual'?'yr':'mo')+'</small></strong><p>'+(item.id==='starter'?'Everything you need to get started.':item.id==='pro'?'More tools as you grow.':'For established practices.')+'</p></button>';}).join('')+'</div>'
       +'<div class="ob-join-cycle" role="group" aria-label="Billing frequency">'+['monthly','annual'].map(function(value){return '<button type="button" data-join-cycle="'+value+'" aria-pressed="'+(cycle===value)+'"'+(state.busy?' disabled':'')+'>'+(value==='annual'?'Annual · extra 10% off':'Monthly')+'</button>';}).join('')+'</div>'
       +(r.publicPlans(data).some(function(item){return r.noSubscription(item)&&item.enabled!==false;})?'<button type="button" class="ob-join-launch" data-join-plan="launch"'+(state.busy?' disabled':'')+'>Prefer no monthly subscription? Explore Launch</button><p class="ob-join-fine">Launch client-payment fees can be higher than on paid plans.</p>':'')
-      +'<section class="ob-join-plan-detail"><p class="ob-join-eyebrow">Your plan</p><div class="ob-join-plan-title"><h2>'+esc(p.name)+'</h2><span class="ob-join-trial-pill">'+(free?'No subscription':'2 months free')+'</span></div>'+(benefits.lead?'<p class="ob-join-benefit-lead">'+esc(benefits.lead)+'</p>':'')+'<ul class="ob-join-benefits">'+benefits.items.map(function(item){return '<li>'+esc(item)+'</li>';}).join('')+'</ul><a class="ob-join-feature-link" href="/pricing" target="_blank" rel="noopener">See all features and allowances ↗</a>'
+      +'<section class="ob-join-plan-detail"><p class="ob-join-eyebrow">Your plan</p><div class="ob-join-plan-title"><h2>'+esc(p.name)+'</h2><span class="ob-join-trial-pill">'+(free?'No subscription':'2 months free')+'</span></div>'+(benefits.lead?'<p class="ob-join-benefit-lead">'+esc(benefits.lead)+'</p>':'')+'<ul class="ob-join-benefits">'+benefits.items.map(function(item){return '<li>'+esc(item)+'</li>';}).join('')+'</ul><button type="button" class="ob-join-feature-link" aria-haspopup="dialog" id="ob-join-features">See all features and allowances</button>'
       +'<div class="ob-join-today"><span>Subscription due today (USD)</span><strong>'+(free?'$0':trial&&Number.isSafeInteger(trial.amount_due_today_cents)?(typeof trial.amount_due_today_display==='string'?esc(trial.amount_due_today_display):r.money(trial.amount_due_today_cents)):'To be confirmed')+'</strong></div>'
       +(!free?'<p class="ob-join-first-charge">First subscription charge: '+esc(firstCharge)+'</p><p class="ob-join-plan-caption">Then '+r.money(amount)+'/'+(cycle==='annual'?'year':'month')+'.</p>':'<p class="ob-join-plan-caption">No monthly subscription. Pay as you earn.</p>')+'</section>'
       +'<details class="ob-join-fees"><summary>'+(free?'Compare Launch and paid-plan payment fees':'Client-payment fees apply')+'</summary>'+(free?'<p><strong>Launch client-payment fees</strong></p>'+r.launchFeesHtml(p)+'<p><strong>Paid-plan client-payment fees</strong></p>'+countryFees:countryFees)+'<p>Prices in USD. Your subscription is separate from client-payment fees and Stripe payout setup.</p>'+(free?'<p>Compare fees for your business country and expected payment volume. Launch rates apply by monthly revenue band; paid-plan terms depend on your business country.</p>':'<p>2 calendar months free. Cancel before your trial ends to avoid the first subscription charge. Trial available once; changing plans does not restart it.</p>')+(cycle==='annual'&&!free?'<p>Annual billing covers 12 paid months. The extra 10% discount compares the first 12 calendar months with monthly billing, including the same trial.</p>':'')+'</details>';
+    var features=el('ob-join-features');
+    if(features)features.onclick=showPlanDetails;
+    if(features&&restoreFeatureFocus)features.focus({preventScroll:true});
     target.querySelectorAll('[data-join-plan]').forEach(function(button){button.onclick=function(){changeSelection(button.dataset.joinPlan,selection().interval);};});
     target.querySelectorAll('[data-join-cycle]').forEach(function(button){button.onclick=function(){changeSelection(selection().selected,button.dataset.joinCycle);};});
     var pay=el('ob-join-payment-section');if(pay)pay.hidden=free;

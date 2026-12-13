@@ -45,6 +45,7 @@ try {
       <div id="bfl-overlay" style="display:none"><div id="bfl-card-section">
         <section id="bfl-wallet-section" style="display:none"><div id="bfl-wallet-button"></div></section>
       </div></div></body>`);
+    await page.addScriptTag({content:fs.readFileSync(new URL('../assets/stripe-payment-client.js',import.meta.url),'utf8')});
     await page.evaluate(({ switches, scheduled, wallet, creditStyles, outcome }) => {
       window.__OB_TEST_HOOKS__ = {};
       window.OWNLYBIZ_API_URL = 'https://synthetic.invalid';
@@ -85,6 +86,8 @@ try {
           } };
         },
       };
+      window.OB_STRIPE_PAYMENT_CLIENT.create(()=>stripe,{publishable_key:'pk_test_fixture',mode:'test'},
+        {expertId:window._currentExpertId,principal:record.principal},{allowLegacyPlatform:true});
       window._bovStripe = window._bflStripe = stripe;
       window.mountBflCardElement = () => { record.cardMounts++; window._obMountBflWallet(stripe); };
       window.obBookLaterMinutePaymentRequired = () => true;
@@ -92,6 +95,7 @@ try {
       (0, eval)(`(function(){
         var state={bookingPayMode:'minute',bookLaterPayMode:'minute',promoRequest:0};
         var authorizationPolicy={copy:function(){return 'Synthetic policy';}};
+        function obRenderExpertCheckoutSeller(){}
         function resetCreditPaymentMount(){}
         function sessionPromoStatus(){}
         function bookLaterPaymentMode(){return state.bookLaterPayMode==='prepaid'?'prepaid':'minute';}

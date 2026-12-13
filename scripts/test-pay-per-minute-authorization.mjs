@@ -276,7 +276,7 @@ assert.doesNotMatch(html, /id="(?:bov-step-pay-badge|presess-payment)"[^>]*data-
   'approved transaction nodes are never registered for current-policy rerender');
 assert.doesNotMatch(html, /temporary \$5(?:\.00)? authorization|\$5(?:\.00)? authorization approved|The \$5(?:\.00)? is a temporary authorization/,
   'authorization-facing copy has no stale hardcoded five-dollar amount');
-assert.match(controllerSource, /bookingButton\('ob-booking-auth-submit','Confirm payment & get ready','btn-primary',function\(\)\{authorizeScheduledBooking\(false\);\}\)/,
+assert.match(controllerSource, /bookingButton\('ob-booking-auth-submit','Approve card hold','btn-primary',function\(\)\{authorizeScheduledBooking\(false\);\}\)/,
   'scheduled join action is wired with a real event listener');
 assert.match(controllerSource, /if\(opts\.bookingId\) body\.booking_id = opts\.bookingId/,
   'scheduled authorization is scoped to its booking');
@@ -293,7 +293,7 @@ assert.match(controllerSource, /var bound=await responseJson\(bindResponse\);if\
   'a server-bound scheduled authorization detaches matching local state before the exact UI-controller gate');
 assert.match(controllerSource, /session_authorization_required'\?'Waiting for the client to approve/,
   'expert start explains the client authorization gate');
-assert.match(controllerSource, /Sign in to confirm payment/,
+assert.match(controllerSource, /Sign in to view your booking/,
   'cross-device booking link renders a sign-in state');
 assert.doesNotMatch(html, /function renderBookingOverlayMedia\(/,
   'scheduled media readiness has no DOM-text inference or competing MutationObserver owner');
@@ -1582,7 +1582,7 @@ const loginHarness = createHarness({ search: '?booking=booking-1' });
 const loginOverlay = new FakeElement('div'); loginOverlay.id = 'booking-join-overlay';
 const loginPanel = new FakeElement('div'); loginPanel.appendChild(new FakeElement('div')); loginOverlay.appendChild(loginPanel); loginHarness.body.appendChild(loginOverlay);
 loginHarness.sandbox.obPayPerMinuteAuthorizationTestHooks.renderBookingCard(null, {});
-assert.equal(loginHarness.document.getElementById('ob-booking-auth-heading').textContent, 'Sign in to confirm payment');
+assert.equal(loginHarness.document.getElementById('ob-booking-auth-heading').textContent, 'Sign in to view your booking');
 assert(loginHarness.document.getElementById('ob-booking-auth-signin').listeners.click, 'sign-in CTA has an event listener');
 
 // Unavailable and expired scheduled states render without an early authorization bypass.
@@ -1592,7 +1592,7 @@ const schedulePanel = new FakeElement('div'); schedulePanel.appendChild(new Fake
 const scheduleHooks = scheduleHarness.sandbox.obPayPerMinuteAuthorizationTestHooks;
 scheduleHooks.bookingController.view = scheduleHooks.bookingAuthorizationView(unavailableData, now);
 scheduleHooks.renderBookingCard(unavailableData, {});
-assert.equal(scheduleHarness.document.getElementById('ob-booking-auth-heading').textContent, 'Payment confirmation opens closer to your session');
+assert.equal(scheduleHarness.document.getElementById('ob-booking-auth-heading').textContent, 'No payment action needed yet');
 assert.equal(scheduleHarness.document.getElementById('ob-booking-auth-submit'), null, 'authorization CTA is absent before the window opens');
 scheduleHooks.bookingController.view = scheduleHooks.bookingAuthorizationView(expiredData, now);
 scheduleHooks.renderBookingCard(expiredData, {});
@@ -4938,7 +4938,7 @@ const scheduledLogout = changeAuth(scheduledJoinHarness, null);
 assert.deepEqual([scheduledCardClears, scheduledCardUnmounts, scheduledCardDestroys], [1, 1, 1],
   'auth change clears, unmounts, and destroys the previous account scheduled CardElement');
 await scheduledLogout;
-assert.equal(scheduledJoinHarness.document.getElementById('ob-booking-auth-heading').textContent, 'Sign in to confirm payment',
+assert.equal(scheduledJoinHarness.document.getElementById('ob-booking-auth-heading').textContent, 'Sign in to view your booking',
   'logout re-renders the scheduled booking sign-in state after clearing the account controller');
 
 await changeAuth(scheduledJoinHarness, clientBToken);

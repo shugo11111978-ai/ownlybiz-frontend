@@ -417,7 +417,14 @@ window.addEventListener('popstate', function (event) {
 </script>
 <script>
 (function(){
-  if(/[?&](booking|session|session_id)=/.test(location.search)){
+  // Public client links, including custom domains, share the page with
+  // dashboards. Older expert emails also used the booking query key.
+  window.obClientBookingId = function(){
+    var path = location.pathname.replace(/^\/+|\/+$/g,'');
+    if(path && (path.indexOf('/') >= 0 || window.obIsPlatformRouteRoot(path))) return '';
+    return new URLSearchParams(location.search).get('booking') || '';
+  };
+  if(window.obClientBookingId() || /[?&](session|session_id)=/.test(location.search)){
     document.documentElement.classList.add('ob-session-boot');
     setTimeout(function(){ document.documentElement.classList.remove('ob-session-boot'); }, 4500);
   }
@@ -685,8 +692,7 @@ window.addEventListener('popstate', function (event) {
     if(kind === 'approved-short') return explicitAmount ? amount + ' authorization approved' : 'Authorization approved';
     if(kind === 'approved-badge') return explicitAmount ? '\u2713 ' + amount + ' authorization approved' : '\u2713 Authorization approved';
     if(kind === 'approved') return explicitAmount ? amount + ' temporary authorization approved' : 'Temporary authorization approved';
-    if(kind === 'scheduled-save') return 'Use this payment method for your booking. A temporary ' + amountPrefix + 'hold is placed when you join.';
-    if(kind === 'scheduled-card') return 'A temporary ' + amountPrefix + 'hold is placed when you join. You pay only for time used.';
+    if(kind === 'scheduled-save' || kind === 'scheduled-card') return 'Before your session, you’ll be asked to approve a temporary ' + amountPrefix + 'card hold. You pay only for the time you use.';
     if(kind === 'scheduled-consent') return 'Pay only for the time you use. ' + holdNotice(amount);
     return amount;
   }
@@ -799,7 +805,9 @@ function obSessionCheckoutTerms(scheduled) {
   var key = [identity && identity.identityGeneration(), expert.user_id || expert.id, reader, channel, rate,
     scheduled ? [_bflSelectedDate, _bflSelectedTime] : ['instant',window._obSelectedPaymentMode || '',window.obMarketplaceLiveQuote?.(reader,channel)?.currency || '']];
   var options = {earlyService:early, contextKey:JSON.stringify(key)};
-  if (!scheduled) {
+  if (scheduled) {
+    options.scheduled = true;
+  } else {
     obRenderExpertCheckoutSeller('presess-checkout-footer',rate > 0);
     options.confirmButton = document.getElementById('presess-begin-btn');
     options.acknowledgementText = 'Start my session now. I pay for time used. Any cooling-off right ends when my session is complete.';
@@ -1959,15 +1967,16 @@ function obRenderExpertCheckoutSeller(id, visible, disclosure) {
     var minutePaymentRequired=state.bookLaterPayMode!=='prepaid'&&(
       typeof window.obBookLaterMinutePaymentRequired!=='function'||window.obBookLaterMinutePaymentRequired()
     );
-    if(cardSection)cardSection.style.display=minutePaymentRequired?'':'none';
+    var savedCard=window.bflSavedCardChoice && window.bflSavedCardChoice.useSaved;
+    if(cardSection)cardSection.style.display=minutePaymentRequired&&!savedCard?'':'none';
     var topup=document.getElementById('ob-credit-modal');
     var funding=state.bookLaterPayMode==='prepaid' && topup && topup.parentNode===document.getElementById('bfl-step-4') && topup.style.display!=='none';
     obRenderExpertCheckoutSeller('bfl-checkout-footer', minutePaymentRequired || (state.bookLaterPayMode==='prepaid' && !funding));
     var accountNote=document.getElementById('bfl-payment-account-note');
     if(accountNote&&state.bookLaterPayMode!=='prepaid')accountNote.textContent=minutePaymentRequired?'\u2713 Account ready':'\u2713 No payment required \u00b7 $0.00/min';
-    if(minutePaymentRequired && typeof window.mountBflCardElement === 'function') {
+    if(minutePaymentRequired && !savedCard && typeof window.mountBflCardElement === 'function') {
       setTimeout(function(){
-        if(bookLaterPaymentMode() === 'prepaid') return;
+        if(bookLaterPaymentMode() === 'prepaid' || window.bflSavedCardChoice?.useSaved) return;
         window.mountBflCardElement();
       }, 80);
       setTimeout(function(){
@@ -2031,7 +2040,7 @@ function obRenderExpertCheckoutSeller(id, visible, disclosure) {
     var bflInlineModal = document.getElementById('ob-credit-modal');
     var bflNext = (bflInlineModal && bflInlineModal.parentNode === step && bflInlineModal.classList.contains('ob-credit-inline'))
       ? bflInlineModal
-      : cardSection;
+      : document.getElementById('bfl-saved-card-choice') || cardSection;
     if(bflNext && bflNext.parentNode === step && mount.nextElementSibling !== bflNext) {
       step.insertBefore(mount, bflNext);
     }
@@ -2063,7 +2072,7 @@ function obRenderExpertCheckoutSeller(id, visible, disclosure) {
           '<button type="button" class="ob-payment-mode-btn" data-ob-bfl-payment-mode="prepaid" onclick="obBookLaterPaymentMode(&quot;topup&quot;)"><strong>Prepaid credit</strong><span>Add funds that never expire.</span></button>' +
         '</div>' +
         '<div class="ob-credit-row"><div><strong>Prepaid balance</strong></div><span class="ob-credit-balance-pill">' + money(balance) + '</span></div>' +
-        (balance > 0 ? '<button type="button" class="ob-credit-btn secondary" style="width:100%;margin-top:6px" onclick="obBookLaterUseCredit()">Use prepaid balance</button>' : '<div id="ob-credit-bfl-empty-note" class="ob-credit-note"' + (signedIn ? ' data-ob-session-authorization-copy="scheduled-save"' : '') + ' style="margin-top:6px">' + (signedIn ? 'Use this payment method for your booking. A temporary hold is placed when you join.' : 'Create or log in to add prepaid credit. Pay by minute stays available after your account is ready.') + '</div>');
+        (balance > 0 ? '<button type="button" class="ob-credit-btn secondary" style="width:100%;margin-top:6px" onclick="obBookLaterUseCredit()">Use prepaid balance</button>' : '<div id="ob-credit-bfl-empty-note" class="ob-credit-note"' + (signedIn ? ' data-ob-session-authorization-copy="scheduled-save"' : '') + ' style="margin-top:6px">' + (signedIn ? 'Before your session, you’ll be asked to approve a temporary card hold. You pay only for the time you use.' : 'Create or log in to add prepaid credit. Pay by minute stays available after your account is ready.') + '</div>');
       authorizationPolicy.render(mount);
       setBookLaterPaymentMode(bookLaterPaymentMode());
       injectSessionPromo('book_later');
@@ -3916,14 +3925,14 @@ h1 em,h2 em,h3 em,h4 em,.panel-title em,.hero h1 em,.section-head h2 em,.brand-n
 #view-4 .expert-cookie-footer .expert-site-footer-copyright{color:#d4c9bd!important;font-size:13px;line-height:1.5;margin-top:2px;overflow-wrap:anywhere;}
 .expert-footer-copy{font-size:11px;color:rgba(246,241,233,.25);}
 
-/* ===== VIEW 5: CLIENT FUNNEL (PHONE MOCKUP) ===== */
+/* ===== VIEW 5: CLIENT SESSION ===== */
 .client-funnel-wrap{display:flex;justify-content:center;align-items:flex-start;padding:40px 32px;min-height:calc(100vh - 50px);background:linear-gradient(135deg,var(--brown) 0%,var(--brown-mid) 100%);}
-.phone-shell-wrap{flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:24px;}
+.phone-shell-wrap{flex:0 1 375px;min-width:0;max-width:100%;display:flex;flex-direction:column;align-items:center;gap:24px;}
 .flow-tabs{display:flex;gap:8px;}
 .flow-tab{padding:8px 18px;border-radius:100px;font-size:13px;font-weight:600;background:rgba(246,241,233,.1);color:rgba(246,241,233,.6);cursor:pointer;border:1px solid rgba(246,241,233,.15);transition:var(--transition);}
 .flow-tab.active{background:var(--terra);color:var(--white);border-color:var(--terra);}
 .phone-shell{
-  width:375px;height:768px;background:var(--brown);border-radius:48px;
+  width:100%;height:768px;background:var(--brown);border-radius:48px;
   border:8px solid rgba(255,255,255,.15);overflow:hidden;position:relative;
   box-shadow:0 30px 80px rgba(0,0,0,.5),inset 0 0 0 1px rgba(255,255,255,.1);
 }
@@ -3935,6 +3944,26 @@ h1 em,h2 em,h3 em,h4 em,.panel-title em,.hero h1 em,.section-head h2 em,.brand-n
 .phone-content::-webkit-scrollbar{display:none}
 .phone-screen{display:none;animation:screenIn .3s ease-out;}
 .phone-screen.active{display:block;}
+/* The preview frame is desktop-only. The session must already fit while connecting,
+   before the live conversation can track keyboard and visual viewport changes. */
+@media(max-width:768px),(max-height:500px) and (pointer:coarse){
+  #view-5 .client-funnel-wrap{display:block;min-height:0;height:100vh;height:100dvh;padding:0;}
+  #view-5 .phone-shell-wrap,#view-5 .phone-shell{width:100%;height:100%;min-width:0;}
+  #view-5 .phone-shell{border:0;border-radius:0;box-shadow:none!important;}
+  #view-5 .phone-notch{display:none;}
+  #view-5 .phone-content{overscroll-behavior-y:contain;}
+  #view-5 .phone-screen.active{min-height:100%;animation:none;}
+  #view-5 .phone-topbar{padding:max(16px,env(safe-area-inset-top)) 16px 16px;gap:12px;}
+  #view-5 .phone-topbar button{flex-shrink:0;min-height:44px;}
+  #view-5 .phone-topbar-title,#view-5 .session-header-info{min-width:0;overflow-wrap:anywhere;}
+  #view-5 #screen-PRESESS > div:nth-child(2){padding-bottom:calc(20px + env(safe-area-inset-bottom))!important;}
+  #view-5 .btn,#bfl-overlay .btn,#booking-overlay .btn{min-width:0;white-space:normal;line-height:1.3;}
+}
+@media(max-width:768px),(pointer:coarse){
+  :is(#view-5,#bfl-overlay,#booking-overlay,#client-login-modal,#ob-credit-modal,.ob-group-public,.ob-group-shell,.ob-pc-dialog) :is(input:not([type=checkbox],[type=radio],[type=hidden]),select,textarea){
+    min-width:0;max-width:100%;box-sizing:border-box;font-size:16px!important;
+  }
+}
 @keyframes screenIn{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:translateX(0)}}
 /* Phone screens */
 .phone-topbar{background:var(--brown);padding:36px 20px 16px;display:flex;justify-content:space-between;align-items:center;}
@@ -4137,7 +4166,7 @@ input[type=range]{width:100%;accent-color:var(--terra);}
 .ob-bookings-feedback{padding:14px 16px;border-radius:12px;border:1px solid var(--sage);background:var(--cream);color:var(--brown);line-height:1.5;font-size:14px;margin-bottom:16px;}
 .ob-bookings-feedback[data-kind="error"]{border-color:#c43e36;}
 .ob-booking-card{padding:18px;scroll-margin-top:110px;}
-.ob-booking-card:focus{outline:3px solid var(--db-dashboard-focus,var(--terra));outline-offset:3px;}
+.ob-booking-card[aria-current="true"],.ob-booking-card:focus{outline:3px solid var(--db-dashboard-focus,var(--terra));outline-offset:3px;}
 .ob-booking-card-title{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;color:var(--brown);}
 .ob-booking-card-title h3{font-size:15px;line-height:1.4;margin:0;overflow-wrap:anywhere;}
 .ob-booking-status{font-size:12px;font-weight:700;padding:3px 9px;border-radius:20px;background:var(--cream);color:var(--brown);border:1px solid var(--gray-200);}
@@ -9951,11 +9980,11 @@ if (!window.toast) {
               <div class="phone-topbar-title" id="presess-title">Chat with Expert</div>
               <div></div>
             </div>
-            <div style="padding:20px 16px;overflow-y:auto;height:100%;">
+            <div style="padding:20px 16px;">
               <!-- Expert card -->
               <div style="display:flex;align-items:center;gap:14px;background:rgba(196,98,45,.08);border:1.5px solid rgba(196,98,45,.2);border-radius:14px;padding:16px;margin-bottom:20px;">
                 <div id="presess-expert-avatar" style="width:52px;height:52px;border-radius:50%;background:var(--terra);color:white;font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;">EX</div>
-                <div>
+                <div style="min-width:0;overflow-wrap:anywhere;">
                   <div style="font-weight:700;font-size:16px;color:var(--brown);" id="presess-expert-name">Expert</div>
                   <div style="font-size:13px;color:var(--gray-400);" id="presess-expert-title">Consultant</div>
                   <div style="display:flex;align-items:center;gap:6px;margin-top:4px;">
@@ -23143,6 +23172,8 @@ window.openBookLaterModal = function() {
   // The selected marketplace expert may have a different zone from the owner.
   // Wait for the authoritative slots response before setting the calendar day boundary.
   if (dp) { dp.min = ''; dp.value = ''; }
+  var timezoneNote = document.getElementById('bfl-timezone');
+  if (timezoneNote) timezoneNote.textContent = 'Times use the expert’s time zone.';
   var termsHost = document.getElementById('bfl-checkout-terms');
   if (termsHost && window.OB_EXPERT_CHECKOUT) window.OB_EXPERT_CHECKOUT.inlineTerms(termsHost, null);
   _bflSelectedTime = ''; _bflSelectedDate = ''; _bflTimezone = '';
@@ -23240,7 +23271,16 @@ function bflUpdateSummary() {
   var m = _bflSelectedTime.split(':')[1];
   var ampm = h >= 12 ? 'PM' : 'AM';
   var h12 = h > 12 ? h - 12 : (h === 0 ? 12 : h);
-  var timeText = h12 + ':' + m + ' ' + ampm + (_bflTimezone ? ' · ' + window.OB_EXPERT_TIMEZONE.label(_bflTimezone) + ' (' + _bflTimezone + ')' + bflSlotOffset(_bflSelectedTime) : '');
+  var timeText = h12 + ':' + m + ' ' + ampm + (_bflTimezone ? ' · ' + _bflTimezone + bflSlotOffset(_bflSelectedTime) : '');
+  var startsAt = _bflSlotInstants[_bflSelectedTime];
+  var localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  var localTime = startsAt && localZone && localZone !== _bflTimezone
+    ? new Intl.DateTimeFormat('en-US', {weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit', timeZoneName:'shortOffset'}).format(new Date(startsAt*1000))
+    : '';
+  ['bfl-sum-local','bfl-pay-sum-local'].forEach(function(id){
+    var value = document.getElementById(id);
+    if(value){value.textContent=localTime;value.parentElement.hidden=!localTime;}
+  });
   var typeText = _bflChannel.charAt(0).toUpperCase() + _bflChannel.slice(1);
   var fm = typeof freeMinutes === 'object' ? (parseInt(freeMinutes[_bflChannel], 10) || 0) : 0;
   bflSetText('bfl-sum-date', dateText);
@@ -23398,6 +23438,7 @@ async function bflOfferSavedCard(){
 window.bflGoStep = function(n) {
   if(n!==4){
     bflSavedCardChoice=null;
+    var savedPanel=document.getElementById('bfl-saved-card-choice');if(savedPanel)savedPanel.hidden=true;
     var optIn=document.getElementById('bfl-save-for-future');if(optIn)optIn.checked=false;
   }
   if(n>=3&&!bflChannelCanStart(_bflChannel)){
@@ -23475,15 +23516,22 @@ window.loadBookingSlots = function() {
   var dp = document.getElementById('bfl-date');
   var grid = document.getElementById('bfl-slots-grid');
   var noSlots = document.getElementById('bfl-no-slots');
-  if (!dp || !dp.value) return;
+  if (!dp) return;
   var requestedDate=String(dp.value||'');
   _bflSelectedDate = requestedDate;
   _bflSelectedTime = '';
   _bflTimezone = '';
   _bflSlotInstants = {};
   var timezoneNote = document.getElementById('bfl-timezone');
-  if(timezoneNote) timezoneNote.textContent = 'Checking expert timezone…';
   var nb = document.getElementById('bfl-next-1'); if (nb) { nb.disabled = true; nb.style.opacity = '.5'; }
+  if (!requestedDate) {
+    _bflSlotsRequest++;
+    noSlots.style.display = 'none';
+    grid.replaceChildren();
+    if(timezoneNote) timezoneNote.textContent = 'Choose a date to see times in the expert’s time zone.';
+    return;
+  }
+  if(timezoneNote) timezoneNote.textContent = 'Checking expert timezone…';
   var slug = window._currentExpert ? window._currentExpert.slug : '';
   if (!slug) { var h = window.location.hostname; var pts = h.split('.'); if (pts.length >= 3 && pts[1] === 'ownlybiz') slug = pts[0]; }
   if (!slug) return;
@@ -23508,7 +23556,7 @@ window.loadBookingSlots = function() {
       dp.min = bflDateInTimezone(d.timezone);
       _bflSlotInstants = {};
       (d.slot_details || []).forEach(function(slot){ if(Number.isFinite(Number(slot.scheduled_at))) _bflSlotInstants[slot.time]=Number(slot.scheduled_at); });
-      if(timezoneNote) timezoneNote.textContent = 'All dates and times are in ' + window.OB_EXPERT_TIMEZONE.label(d.timezone) + ' (' + d.timezone + '), the expert’s timezone.';
+      if(timezoneNote) timezoneNote.textContent = 'Dates and times use the expert’s time zone (' + d.timezone + ').';
       var slots = (d.slots || []).map(function(s) { return String(s || '').trim(); }).filter(Boolean);
       slots = slots.filter(function(s, i) { return slots.indexOf(s) === i; });
       if (slots.length === 0) { grid.innerHTML = ''; noSlots.style.display = 'block'; return; }
@@ -23666,7 +23714,7 @@ function mountBflCardElement() {
     var stripe = window.OB_STRIPE_PAYMENT_CLIENT.create(window.Stripe,config,owner,{allowLegacyPlatform:true});
     var elements = stripe.elements();
     var card = elements.create('card', {
-      style: { base: { fontSize: '14px', fontFamily: 'var(--font-body), sans-serif', color: '#5a3a1a', '::placeholder': { color: '#b0a08e' } } },
+      style: { base: { fontSize: '16px', fontFamily: 'var(--font-body), sans-serif', color: '#5a3a1a', '::placeholder': { color: '#b0a08e' } } },
       hidePostalCode: true
     });
     if (!bflCardOwnerCurrent(owner)) {
@@ -24048,6 +24096,11 @@ function scheduleExpertBookingsRefresh() {
     if (expertBookingWorkspaceVisible() && !document.hidden) loadExpertBookings({background:true});
   }, Math.max(500, next - now));
 }
+function focusedBookingFromEmail(){
+  if(!/^\/dash\/[^/]+\/bookings\/?$/.test(window.location.pathname))return '';
+  var query=new URLSearchParams(window.location.search);
+  return query.get('bookingId') || query.get('booking') || '';
+}
 function loadExpertBookings(options) {
   options = options || {};
   var identity = expertBookingIdentity(), base = expertBookingsApiBase();
@@ -24065,7 +24118,18 @@ function loadExpertBookings(options) {
       window._expertBookings = data.bookings;
       var clockRow = data.bookings.find(function(b) { return b.start_eligibility && b.start_eligibility.server_now; });
       _bookingsClock = clockRow ? {server:expertBookingTimestamp(clockRow.start_eligibility.server_now),received:Date.now()} : null;
-      renderBookings(window._expertBookings);
+      var requested = focusedBookingFromEmail(), panel = document.getElementById('db-panel-bookings');
+      if (requested && panel && panel.classList.contains('active') && panel.dataset.linkedBooking !== requested) {
+        var match = data.bookings.find(function(b){return String(b.id)===requested;});
+        if (match) {
+          panel.dataset.linkedBooking = requested;
+          resetBookingFilters();
+          expertBookingFocusCard(requested);
+        } else {
+          renderBookings(window._expertBookings);
+          expertBookingFeedback('This appointment is unavailable in this account. Check which expert account you signed in with.', 'error');
+        }
+      } else renderBookings(window._expertBookings);
       renderExpertTodayBookings(window._expertBookings);
       scheduleExpertBookingsRefresh();
       return true;
@@ -24108,6 +24172,7 @@ function renderBookings(bookings) {
   document.querySelectorAll('[data-booking-count]').forEach(function(count) {
     count.textContent = String(bookings.filter(function(b) { return expertBookingViewMatches(b, count.dataset.bookingCount, now); }).length);
   });
+  var linkedBookingId = focusedBookingFromEmail();
   var filtered = bookings.filter(function(b) {
     if (!expertBookingViewMatches(b,_bookingsFilter,now) || channel !== 'all' && b.channel !== channel) return false;
     if (query && [b.client_user_name,b.client_name,b.client_email,b.id].join(' ').toLowerCase().indexOf(query) < 0) return false;
@@ -24144,7 +24209,7 @@ function renderBookings(bookings) {
       if (readiness.refresh) actions += action(b,'refresh','Refresh readiness',false,false);
       actions += action(b,'cancelled',pending === 'cancelled' ? 'Cancelling…' : 'Cancel booking',false,!!pending);
     } else if (readiness.active && b.session_id) actions += action(b,'open','Open session',true,false);
-    return '<article class="db-card ob-booking-card" id="expert-booking-' + expertBookingEscape(b.id) + '" tabindex="-1" aria-label="Booking for ' + expertBookingEscape(b.client_user_name || b.client_name || 'Client') + '">' +
+    return '<article class="db-card ob-booking-card"'+(String(b.id)===linkedBookingId?' aria-current="true"':'')+' id="expert-booking-' + expertBookingEscape(b.id) + '" tabindex="-1" aria-label="Booking for ' + expertBookingEscape(b.client_user_name || b.client_name || 'Client') + '">' +
       '<div class="ob-booking-card-title"><h3>' + expertBookingEscape(b.client_user_name || b.client_name || 'Client') + '</h3><span class="ob-booking-status">' + expertBookingEscape(label) + '</span>' + (past && !expertBookingTerminal(b) ? '<span class="ob-booking-status">Past appointment</span>' : '') + '</div>' +
       '<p class="ob-booking-meta">' + expertBookingEscape(expertBookingDateLabel(b)) + '</p>' +
       (expertBookingOriginalZoneLabel(b) ? '<p class="ob-booking-meta">' + expertBookingEscape(expertBookingOriginalZoneLabel(b)) + '</p>' : '') +
@@ -24204,6 +24269,8 @@ function updateBookingStatus(id, status) {
 if (window.OB_CLIENT_CONTEXT && typeof window.OB_CLIENT_CONTEXT.register === 'function') {
   window.OB_CLIENT_CONTEXT.register('expert-booking-list', {teardown:function() {
     ++_bookingsLoadSequence; clearTimeout(_bookingsRefreshTimer); _bookingsClock = null; _bookingMutations = Object.create(null);
+    var panel = document.getElementById('db-panel-bookings');
+    if (panel) delete panel.dataset.linkedBooking;
     window._expertBookings = null; resetBookingFilters(); _bookingsFilter = 'upcoming'; expertBookingFeedback(''); renderBookings([]); renderExpertTodayBookings([], {unavailable:true});
   }});
 }
@@ -24214,12 +24281,18 @@ document.addEventListener('visibilitychange', function() {
 
 // ══════════ CLIENT BOOKING JOIN ══════════
 (function() {
-  var bookingId = new URLSearchParams(window.location.search).get('booking');
+  var bookingId = window.obClientBookingId();
   if (!bookingId || document.getElementById('booking-join-overlay')) return;
   var overlay = document.createElement('div');
   overlay.id = 'booking-join-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:var(--cream);z-index:99998;display:flex;align-items:center;justify-content:center;padding:20px;';
-  overlay.innerHTML = '<div style="background:var(--white);border-radius:20px;max-width:440px;width:100%;padding:32px;box-shadow:0 16px 60px rgba(0,0,0,.12);"><div style="text-align:center;margin-bottom:20px;"><div style="font-family:var(--font-head);font-size:24px;font-weight:700;color:var(--brown);margin-bottom:4px;">Scheduled Session</div><div id="ob-booking-join-status" role="status" aria-live="polite" style="font-size:14px;color:var(--gray-400);">Checking your booking securely...</div></div></div>';
+  overlay.setAttribute('role','main');
+  overlay.setAttribute('aria-labelledby','ob-booking-title');
+  overlay.innerHTML = '<div class="ob-booking-sheet">' +
+    '<header><div id="ob-booking-kind">Scheduled session</div><h1 id="ob-booking-title">Your appointment</h1>' +
+    '<div id="ob-booking-time"></div><div id="ob-booking-expert-time"></div>' +
+    '<div id="ob-booking-join-status" role="status" aria-live="polite">Checking your booking securely...</div></header>' +
+    '<footer><div id="ob-booking-changes"></div><a id="ob-booking-exit">Back to website</a></footer></div>';
+  overlay.querySelector('#ob-booking-exit').href = window.location.origin + window.location.pathname;
   document.body.appendChild(overlay);
 })();
 
@@ -24672,7 +24745,10 @@ function loadClientBookings(background) {
           (b.credit_mode==='session_package'?'<p style="font-size:13px;margin:8px 0;color:var(--brown)">Covered by your session package · '+clientBookingText(b.session_package_duration_minutes||b.duration_min)+' minutes</p>':'')+
           (b.status==='pending'?'<p style="font-size:13px;margin:8px 0;color:var(--brown)">Your request is with the expert. This page updates when they confirm.</p>':'')+
           (window.OBReaderBookingActions?.cancellationMessage(b)?'<p>'+clientBookingText(window.OBReaderBookingActions.cancellationMessage(b))+'</p>':'')+
-          (window.OBReaderBookingActions?.eligible(b)?'<div><button type="button" data-booking-change="move" data-booking-id="'+clientBookingText(b.id)+'">Reschedule</button> <button type="button" data-booking-change="cancel" data-booking-id="'+clientBookingText(b.id)+'">Cancel appointment</button></div>':'')+
+          (b.credit_mode==='session_package'?'':['move','cancel'].map(function(action){
+            return window.OBReaderBookingActions?.canChange(b,action)
+              ? '<button type="button" data-booking-change="'+action+'" data-booking-id="'+clientBookingText(b.id)+'">'+(action==='move'?'Reschedule':'Cancel appointment')+'</button> ' : '';
+          }).join(''))+
           joinBtn +
         '</div>';
       }).join('');
@@ -24681,10 +24757,7 @@ function loadClientBookings(background) {
         var control=event.target.closest('button[data-booking-change]');
         var booking=control&&bookings.find(function(row){return String(row.id)===control.dataset.bookingId;});
         if(!booking||!clientUiCurrent(context))return;
-        window.OBReaderBookingActions.open(booking,control.dataset.bookingChange,async function(path,body,key){
-          var response=await fetch(_BASE+'/api'+path,{method:'PUT',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)});
-          if(!response.ok){var error=await response.json().catch(function(){return {};});throw Error(error.message||error.error||'The appointment could not be updated.');}
-        },function(){return clientUiCurrent(context);},loadClientBookings);
+        window.OBReaderBookingActions.openClient(booking,control.dataset.bookingChange,_BASE,context,function(){return clientUiCurrent(context);},loadClientBookings);
       };
     })
     .catch(function() { if(clientUiCurrent(context)&&sequence===_clientBookingsLoadSequence&&!background)list.innerHTML = '<div role="alert" style="text-align:center;padding:20px;color:#dc2626;">Bookings could not load. <button type="button" onclick="loadClientBookings()">Try again</button></div>'; });
@@ -24890,6 +24963,32 @@ function loadClientCredit() {
 </div>
 
 <style id="ownlybiz-book-later-contrast-20260602">
+  #bfl-date{
+    width:100%;min-width:0;max-width:100%;display:block;box-sizing:border-box;
+    padding:12px 14px;border:1.5px solid var(--gray-200);border-radius:10px;
+    font:500 16px/1.4 var(--font-body,system-ui);cursor:pointer;
+  }
+  #bfl-overlay :is(#bfl-step-3,#bfl-step-4)>div:first-child>div:has(>span){
+    align-items:baseline;gap:12px;font-size:14px;line-height:1.45;margin-bottom:8px;
+  }
+  #bfl-overlay :is(#bfl-step-3,#bfl-step-4)>div:first-child>div>span:first-child{flex:none;}
+  #bfl-overlay :is(#bfl-step-3,#bfl-step-4)>div:first-child>div>:last-child{min-width:0;overflow-wrap:anywhere;text-align:end;}
+  #bfl-overlay .bfl-local-time:not([hidden]){display:flex;justify-content:space-between;}
+  #bfl-overlay #bfl-saved-card-choice:not([hidden]){
+    display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
+    gap:4px 12px;padding:10px 14px;margin-bottom:16px;
+    border:1px solid var(--bfl-border);border-radius:12px;background:var(--bfl-surface);
+    color:var(--bfl-text);font-size:14px;font-weight:600;
+  }
+  #bfl-overlay.ob-credit-mode-topup #bfl-saved-card-choice{display:none!important;}
+  #bfl-saved-card-choice button{
+    background:none;color:#924019;font:600 14px/1.4 var(--font-body,system-ui);
+    text-decoration:underline;text-underline-offset:3px;border:0;min-height:44px;cursor:pointer;
+  }
+  @media(max-width:400px){
+    #bfl-saved-card-choice button{width:100%;background:#fff7ef;border-radius:8px;text-decoration:none;}
+    #bfl-step-4 #bfl-saved-card-choice{padding-top:14px;}
+  }
   #bfl-overlay #bfl-step-3 > div:first-child,
   #bfl-overlay #bfl-step-4 > div:first-child{
     background:#fffaf2!important;
@@ -24938,13 +25037,16 @@ function loadClientCredit() {
     <!-- STEP 1: Date & Time -->
     <div id="bfl-step-1" style="padding:0 24px 24px;">
       <div style="margin-bottom:16px;">
-        <label style="font-size:12px;font-weight:700;color:var(--brown);text-transform:uppercase;letter-spacing:.5px;display:block;margin-bottom:8px;">Select a Date</label>
-        <input type="date" id="bfl-date" style="width:100%;padding:12px 14px;border:1.5px solid var(--gray-200);border-radius:10px;font-size:15px;font-family:var(--font-body);background:var(--white);color:var(--brown);cursor:pointer;" onchange="loadBookingSlots()">
+        <label for="bfl-date" style="font-size:12px;font-weight:700;color:var(--brown);text-transform:uppercase;letter-spacing:.5px;display:block;margin-bottom:8px;">Select a date</label>
+        <div class="ob-date-control">
+          <input type="date" id="bfl-date" required aria-describedby="bfl-timezone" onchange="loadBookingSlots()">
+          <span aria-hidden="true">Choose a date</span>
+        </div>
       </div>
       <div style="margin-bottom:16px;">
         <label style="font-size:12px;font-weight:700;color:var(--brown);text-transform:uppercase;letter-spacing:.5px;display:block;margin-bottom:8px;">Available Times</label>
         <p id="bfl-timezone" role="status" style="font-size:13px;color:var(--gray-500);margin:10px 0;">Times use the expert’s saved booking timezone.</p>
-        <div id="bfl-slots-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+        <div id="bfl-slots-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,104px),1fr));gap:8px;">
           <div style="grid-column:1/-1;text-align:center;padding:20px;color:var(--gray-400);font-size:13px;">Select a date to see available times</div>
         </div>
         <div id="bfl-no-slots" style="display:none;text-align:center;padding:16px;color:var(--gray-400);font-size:13px;background:rgba(239,68,68,.05);border-radius:10px;">No available slots on this date. Try another day.</div>
@@ -24987,7 +25089,8 @@ function loadClientCredit() {
       <div style="background:var(--white);border:1px solid var(--gray-200);border-radius:12px;padding:16px;margin-bottom:16px;">
         <div style="font-size:11px;font-weight:700;color:var(--gray-400);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px;">Booking Summary</div>
         <div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px;"><span style="color:var(--gray-400);">Date</span><span style="font-weight:600;color:var(--brown);" id="bfl-sum-date">—</span></div>
-        <div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px;"><span style="color:var(--gray-400);">Time</span><span style="font-weight:600;color:var(--brown);" id="bfl-sum-time">—</span></div>
+        <div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px;"><span style="color:var(--gray-400);">Expert time</span><span style="font-weight:600;color:var(--brown);" id="bfl-sum-time">—</span></div>
+        <div class="bfl-local-time" hidden><span>Your time</span><strong id="bfl-sum-local"></strong></div>
         <div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px;"><span style="color:var(--gray-400);">Type</span><span style="font-weight:600;color:var(--brown);" id="bfl-sum-type">Chat</span></div>
         <div id="bfl-sum-free-row" style="display:none;justify-content:space-between;font-size:14px;"><span style="color:var(--gray-400);">Free Minutes</span><span style="font-weight:600;color:var(--sage);" id="bfl-sum-free">—</span></div>
       </div>
@@ -25041,18 +25144,21 @@ function loadClientCredit() {
       <div style="background:var(--white);border:1px solid var(--gray-200);border-radius:12px;padding:16px;margin-bottom:16px;">
         <div style="font-size:11px;font-weight:700;color:var(--gray-400);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px;">Booking Summary</div>
         <div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px;"><span style="color:var(--gray-400);">Date</span><span style="font-weight:600;color:var(--brown);" id="bfl-pay-sum-date">—</span></div>
-        <div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px;"><span style="color:var(--gray-400);">Time</span><span style="font-weight:600;color:var(--brown);" id="bfl-pay-sum-time">—</span></div>
+        <div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px;"><span style="color:var(--gray-400);">Expert time</span><span style="font-weight:600;color:var(--brown);" id="bfl-pay-sum-time">—</span></div>
+        <div class="bfl-local-time" hidden><span>Your time</span><strong id="bfl-pay-sum-local"></strong></div>
         <div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px;"><span style="color:var(--gray-400);">Type</span><span style="font-weight:600;color:var(--brown);" id="bfl-pay-sum-type">Chat</span></div>
         <div id="bfl-pay-sum-free-row" style="display:none;justify-content:space-between;font-size:14px;"><span style="color:var(--gray-400);">Free Minutes</span><span style="font-weight:600;color:var(--sage);" id="bfl-pay-sum-free">—</span></div>
       </div>
       <p id="bfl-test-mode" hidden>TEST payment · No live money will move.</p>
-      <div id="bfl-saved-card-choice" hidden><p>Saved card ready</p><button type="button" class="btn btn-secondary">Use a different card</button></div>
       <div id="bfl-payment-account-note" style="background:rgba(34,197,94,.08);border:1.5px solid rgba(34,197,94,.2);border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:13px;color:#15803d;font-weight:600;text-align:center;">✓ Account ready</div>
       <div id="ob-credit-bfl-choice" class="ob-credit-card" style="margin:0 0 16px;"></div>
-      <div id="bfl-checkout-terms"></div>
+      <div id="bfl-saved-card-choice" hidden>
+        <span>Saved card selected</span>
+        <button type="button">Use a different card</button>
+      </div>
       <div id="bfl-card-section" style="margin-bottom:16px;">
         <label style="font-size:12px;font-weight:700;color:var(--brown);text-transform:uppercase;letter-spacing:.5px;display:block;margin-bottom:8px;">Payment method</label>
-        <div data-ob-session-authorization-copy="scheduled-card" style="font-size:12px;color:var(--gray-400);margin-bottom:10px;line-height:1.5;">A temporary hold is placed when you join. You pay only for time used.</div>
+        <div data-ob-session-authorization-copy="scheduled-card" style="font-size:12px;color:var(--gray-400);margin-bottom:10px;line-height:1.5;">Before your session, you’ll be asked to approve a temporary card hold. You pay only for the time you use.</div>
         <div id="bfl-wallet-section" style="display:none;margin-bottom:12px;background:#fff;border:1.5px solid var(--gray-200);border-radius:12px;padding:12px;">
           <div style="font-size:12px;font-weight:800;color:var(--brown);margin-bottom:4px;">Express checkout</div>
           <div style="font-size:11px;color:var(--gray-400);line-height:1.4;margin-bottom:10px;">Apple Pay or Google Pay appears here when it is available on this browser and device.</div>
@@ -25065,6 +25171,7 @@ function loadClientCredit() {
         <div id="bfl-card-error" style="display:none;color:#dc2626;font-size:12px;margin-top:6px;font-weight:600;"></div>
         <div id="bfl-card-saved" style="display:none;background:rgba(34,197,94,.08);border-radius:8px;padding:8px 12px;margin-top:8px;font-size:12px;color:#15803d;font-weight:600;">✓ Payment method ready</div>
       </div>
+      <div id="bfl-checkout-terms"></div>
       <div style="display:flex;gap:10px;">
         <button class="btn" style="flex:1;padding:14px;color:var(--gray-400);" onclick="bflGoStep(3)">← Back</button>
         <button class="btn btn-primary" style="flex:2;padding:14px;font-size:15px;" id="bfl-submit-btn" onclick="submitBookForLater()">Confirm Booking →</button>
@@ -36155,7 +36262,7 @@ window._handleRTCMessage=function(d){
 	    if(!slug) return '';
 	    panel = canonicalDashboardPanel(panel);
 	    var path = '/dash/' + enc(slug) + '/' + enc(panel);
-        if(panel==='email-center' && location.pathname.replace(/\/$/,'')===path) path+=location.search;
+        if((panel==='email-center' || panel==='bookings' && focusedBookingFromEmail()) && location.pathname.replace(/\/$/,'')===path) path+=location.search;
         if(panel==='website-editor' && window.OBWebsiteWorkspace?.state().activeSurface==='sessions') path+='?section=sessions';
 	    if(panel === 'settings' && blockId && SETTINGS_TO_SEG[blockId]) path += '/' + enc(SETTINGS_TO_SEG[blockId]);
 	    if(panel === 'live-session'){
@@ -36661,6 +36768,9 @@ window._handleRTCMessage=function(d){
 	        var marketplaceProfileRoute = /(?:^|\/)experts\/[^/]+/.test(location.pathname || '');
 	        if(marketplaceProfileRoute) return ret;
 	        if(typeof window.obMarketplaceSiteEnabled === 'function' && window.obMarketplaceSiteEnabled() && (window.__obMarketplaceOpeningProfile || marketplaceProfileRoute)) return ret;
+	        // Profile hydration can reselect Home while an emailed appointment
+	        // is open. The booking owns the URL until the client leaves or joins.
+	        if(window.obClientBookingId() && document.getElementById('booking-join-overlay')) return ret;
 	        var url = expertUrl(page);
 	        // Keep the explicitly selected package through same-page rendering retries.
 	        // Navigating to another page or expert must not carry the offer with it.
@@ -63170,7 +63280,8 @@ button[data-ob-book-later="1"],button[onclick*="openBookLaterModal"]{
     if (!slot || !kind || !window.OB_EXPERT_CHECKOUT) { groupTicketView = null; return; }
     var registration = room.viewer_registration;
     var early = earlyGroupTicket(room);
-    var key = JSON.stringify([room.id, room.expert_id, kind, registration && registration.id, registration && registration.payment_status,
+    var scheduled = room.status !== 'live' && Number(room.scheduled_start_at) > Date.now() / 1000;
+    var key = JSON.stringify([room.id, scheduled, room.expert_id, kind, registration && registration.id, registration && registration.payment_status,
       room.scheduled_start_at, room.duration_minutes, room.registration_mode, room.payment_timing, room.ticket_price, room.currency, early]);
     var view = groupTicketView;
     if (view && view.key === key && publicContextCurrent(view.context)) {
@@ -63182,7 +63293,7 @@ button[data-ob-book-later="1"],button[onclick*="openBookLaterModal"]{
     slot.append(fields,seller);
     var unknown = kind === 'existing' && early;
     view = {node:slot, key:key, context:capturePublicContext(),roomId:room.id,kind:kind,registrationId:registration && registration.id,
-      seller:seller, fields:fields, terms:window.OB_EXPERT_CHECKOUT.inlineTerms(fields,{earlyService:early && !unknown,contextKey:key})};
+      seller:seller, fields:fields, terms:window.OB_EXPERT_CHECKOUT.inlineTerms(fields,{earlyService:early && !unknown,scheduled:scheduled,contextKey:key})};
     groupTicketView = view;
     window.OB_EXPERT_CHECKOUT.showSellerFooter(seller,room.expert);
     if (!unknown) return;
@@ -63298,7 +63409,9 @@ button[data-ob-book-later="1"],button[onclick*="openBookLaterModal"]{
     if(room.viewer_waitlist||registration&&registration.status==='waitlisted')return {status:'You are on the waiting list. A place is not reserved until registration is confirmed.',html:'<button class="ob-group-btn secondary" onclick="obGroupRefreshPublicRoom(&quot;'+attr(room.id)+'&quot;)">Check availability</button>'};
     if(room.available_seats===0)return {status:'This session is full. Join the waiting list for a place if one becomes available.',html:'<button class="ob-group-btn" onclick="obGroupJoinWaitlist(&quot;'+attr(room.id)+'&quot;)">Join waiting list</button><button class="ob-group-btn secondary" onclick="obGroupRefreshPublicRoom(&quot;'+attr(room.id)+'&quot;)">Check availability</button>'};
     var label = room.registration_mode === 'approval' ? 'Request Seat' : (Number(room.ticket_price || 0) > 0 ? 'Buy Ticket' : 'Register Free');
-    return {ticketCheckout:Number(room.ticket_price)>0 && (room.registration_mode!=='approval' || room.payment_timing==='before_approval') ? 'new' : '',status: room.registration_mode === 'approval' ? (Number(room.ticket_price || 0) > 0 ? (room.payment_timing==='before_approval'?'Pay to request a seat. Joining requires expert approval. A declined, cancelled or expired approval request receives a full refund.':'Request a seat. You will pay only if the expert approves.') : 'Request a free seat. The expert will review your request before confirming your place.') : 'Register to unlock the join button.', html:'<button class="ob-group-btn" type="button" onclick="obGroupRegisterForRoom(&quot;' + attr(room.id) + '&quot;)">' + esc(label) + '</button>'};
+    var openRegistration = Number(room.ticket_price) > 0 ? 'Buy a ticket to confirm your seat.' : 'Register to reserve your free seat.';
+    openRegistration += room.status === 'live' ? ' The session is live. You can join once confirmed.' : ' Return here to join when the host starts the session.';
+    return {ticketCheckout:Number(room.ticket_price)>0 && (room.registration_mode!=='approval' || room.payment_timing==='before_approval') ? 'new' : '',status: room.registration_mode === 'approval' ? (Number(room.ticket_price || 0) > 0 ? (room.payment_timing==='before_approval'?'Pay to request a seat. Joining requires expert approval. A declined, cancelled or expired approval request receives a full refund.':'Request a seat. You will pay only if the expert approves.') : 'Request a free seat. The expert will review your request before confirming your place.') : openRegistration, html:'<button class="ob-group-btn" type="button" onclick="obGroupRegisterForRoom(&quot;' + attr(room.id) + '&quot;)">' + esc(label) + '</button>'};
   }
 
   window.obGroupJoinPublicRoom = function(roomId){
@@ -76460,7 +76573,37 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
   #screen-A5 .ob-receipt-payment-status-row span:last-child{font-weight:800}
   #view-3 .ob-client-activity-row.ob-payment-failed-row{background:rgba(239,68,68,.035)}
   #bov-connect-steps{flex-wrap:wrap}
-  #booking-join-overlay{overflow-y:auto;-webkit-overflow-scrolling:touch;align-items:flex-start!important}
+  #booking-join-overlay{overflow-y:auto;position:fixed;inset:0;z-index:99998;display:flex;padding:20px;box-sizing:border-box;background:var(--cream);overscroll-behavior:contain}
+  .ob-booking-sheet{min-width:0;width:min(100%,504px);box-sizing:border-box;background:var(--white);border-radius:22px;padding:30px;color:var(--brown);box-shadow:0 14px 55px rgba(0,0,0,.12);overflow-wrap:anywhere}
+  .ob-booking-sheet header{position:static;display:block;padding:0;margin:0 0 20px;background:none;box-shadow:none;color:inherit;text-align:left}
+  #ob-booking-kind{font-size:12px;font-weight:700;letter-spacing:.09em;text-transform:uppercase}
+  #ob-booking-title{font-family:var(--font-head);font-size:clamp(22px,4vw,28px);line-height:1.22;margin:8px 0;color:inherit}
+  #ob-booking-time{font-size:16px;font-weight:600}
+  #ob-booking-expert-time,#ob-booking-join-status{margin-top:6px;font-size:14px;color:var(--gray-500);line-height:1.5}
+  #ob-booking-session-authorization .ob-booking-auth-copy{font-size:14px;line-height:1.55;margin-top:6px}
+  #ob-booking-session-authorization .ob-booking-auth-actions .btn{white-space:normal;line-height:1.3;height:auto;min-width:0;padding:12px}
+  #ob-booking-session-authorization strong,#ob-booking-session-authorization .ob-booking-auth-success{font-size:16px;line-height:1.35}
+  .ob-booking-sheet footer{display:block;background:none;padding:0;margin:0;border:0;text-align:center}
+  #ob-booking-changes{display:flex;flex-wrap:wrap;gap:10px}
+  #ob-booking-changes button,#client-bookings-list button[data-booking-change]{border:1px solid var(--gray-200);border-radius:12px;background:transparent;color:var(--brown);font:inherit;font-size:14px;font-weight:600;cursor:pointer;min-height:44px;padding:10px;flex:1 1 155px}
+  #ob-booking-exit{display:inline-block;padding:12px 6px 0;color:var(--gray-500);font-size:14px;text-underline-offset:4px}
+  #booking-join-overlay .ob-booking-sheet,#ob-booking-changes button,.ob-client-appointment-dialog{box-sizing:border-box}
+  .ob-client-appointment-dialog{max-width:min(440px,calc(100% - 28px));width:100%;max-height:calc(100dvh - 40px);margin:auto;border:0;padding:24px;border-radius:20px;background:var(--white);color:var(--brown);overflow-y:auto;overscroll-behavior:contain}
+  .ob-client-appointment-dialog::backdrop{background:rgba(15,12,8,.62)}
+  .ob-client-appointment-dialog form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;line-height:1.5;font-size:15px}
+  .ob-client-appointment-dialog :is(h2,p){margin:0;color:inherit}
+  .ob-client-appointment-dialog h2{font:700 22px/1.3 var(--font-head)}
+  .ob-client-appointment-dialog label{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;font-weight:600}
+  .ob-client-appointment-dialog :is(input,select,button){appearance:none;min-width:0;width:100%;max-width:100%;font-size:16px;font-family:inherit;min-height:46px;border:1px solid var(--gray-200);background:var(--white);color:inherit;padding:10px 12px;box-sizing:border-box;border-radius:12px;cursor:pointer}
+  .ob-client-appointment-dialog select{appearance:auto;min-height:46px}
+  .ob-client-appointment-dialog input[type=date]{appearance:auto}
+  .ob-client-appointment-dialog button{font-weight:600}
+  .ob-client-appointment-dialog button[type=submit]{background:var(--brown);border-color:transparent;color:var(--white)}
+  .ob-client-appointment-dialog button[data-action=cancel]{background:#a32e28;color:white}
+  .ob-client-appointment-dialog :disabled{opacity:.55;cursor:default}
+  .ob-client-appointment-dialog [role=status]:empty{display:none}
+  body.ob-public-site-dark #ob-booking-session-authorization .ob-booking-auth-success{color:#b9e1b9}
+  body.ob-public-site-dark #ob-booking-session-authorization .ob-booking-auth-error{color:#ffb3ac}
   #booking-join-overlay>div{max-height:calc(100dvh - 40px);overflow-y:auto;-webkit-overflow-scrolling:touch;margin:auto}
   #ob-booking-session-authorization button:focus-visible,.ob-booking-selected-close:focus-visible{outline:3px solid rgba(196,98,45,.35);outline-offset:2px}
   body.ob-public-site-dark #ob-booking-session-authorization{
@@ -78047,7 +78190,7 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     stripe:null,cardComplete:false,busy:false,refreshTimer:null,loadSeq:0,actionSeq:0,authorizationAmountCents:null,authorizationCurrency:'',
     media:{bookingId:'',channel:'',stream:null,phase:'idle',error:'',promise:null,requestSeq:0,pendingJoin:null}
   };
-  function bookingIdFromUrl(){ return new URLSearchParams(window.location.search).get('booking') || ''; }
+  function bookingIdFromUrl(){ return window.obClientBookingId(); }
   function bookingOperationContext(bookingId,token){
     token=String(token||authToken()||'');
     var resolvedBookingId=String(bookingId||bookingIdFromUrl()||'');
@@ -78141,7 +78284,11 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     bookingController.authorizationAmountCents=null;bookingController.authorizationCurrency='';
     bookingController.card=null;bookingController.cardMountPromise=null;bookingController.stripe=null;bookingController.cardComplete=false;bookingController.busy=false;
     bookingController.context=null;
-    if(options.removeUi){var ui=document.getElementById('ob-booking-session-authorization');if(ui)ui.remove();}
+    bookingController.accessDenied=false;
+    if(options.removeUi){
+      window.OBReaderBookingActions?.renderAppointment(null);
+      var ui=document.getElementById('ob-booking-session-authorization');if(ui)ui.remove();
+    }
   }
   function bookingIsMinute(data){
     var booking=data&&data.booking||{};
@@ -78169,6 +78316,11 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     }
     if(status==='settling')return {kind:'settling',status:'settling'};
     if(terminalStatus(status))return {kind:'terminal',status:status};
+    var windowInfo=booking.start_eligibility;
+    if(windowInfo&&['pending','waiting','confirmed'].includes(status)){
+      if(windowInfo.closes_at&&Number(windowInfo.server_now)>=Number(windowInfo.closes_at))return {kind:'terminal',status:'closed'};
+      if(windowInfo.code==='booking_schedule_invalid')return {kind:'unknown',status:'invalid_time'};
+    }
     if(status==='pending')return {kind:'pending',status:'pending'};
     if(status==='started'){
       return sessionStatus==='active'&&session.id
@@ -78204,7 +78356,8 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
       .then(async function(response){
         var data=await responseJson(response);
         if(!bookingControllerOwns(context)||bookingController.loadSeq!==loadSeq)return null;
-        if(!response.ok){var error=new Error(data.error||'Could not refresh this booking.');error.code=data.code||'';throw error;}
+        if(!response.ok){var error=new Error(data.error||'Could not refresh this booking.');error.status=response.status;throw error;}
+        bookingController.accessDenied=false;
         bookingController.data=data;bookingController.lifecycle=bookingLifecycleState(data);syncScheduledBookingMedia(data);
         var authorization=authorizationPolicy.snapshotFromRecord(data,null,null);
         bookingController.authorizationAmountCents=authorization?authorization.cents:null;
@@ -78213,7 +78366,11 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
         return data;
       }).catch(function(error){
         if(!bookingControllerOwns(context)||bookingController.loadSeq!==loadSeq)return null;
-        bookingController.error='We could not refresh payment readiness. Check your connection and try again.';
+        bookingController.accessDenied=[401,403,404].includes(error.status);
+        bookingController.data=null;bookingController.lifecycle=null;bookingController.view=null;
+        bookingController.error=bookingController.accessDenied
+          ? 'Use your most recent booking link and sign in with the account you used to book.'
+          : 'Check your connection and try again.';
         return null;
       }).finally(function(){if(bookingController.loadSeq===loadSeq&&bookingController.loading===loadPromise)bookingController.loading=null;});
     bookingController.loading=loadPromise;
@@ -78229,7 +78386,8 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     if(!bookingControllerOwns(context))return;
     if(view&&view.available&&!view.ready)return;
     var delay=15000;
-    if(view&&view.availableAt&&!view.available)delay=Math.max(1000,Math.min(15000,view.availableAt-Date.now()+150));
+    if(bookingController.accessDenied)return;
+    if(view&&view.availableAt>Date.now()&&!view.available)delay=Math.max(1000,Math.min(60000,view.availableAt-Date.now()+150));
     if(view&&view.ready&&view.expiresAt)delay=Math.max(1000,Math.min(15000,view.expiresAt-Date.now()+150));
     bookingController.refreshTimer=setTimeout(function(){if(bookingControllerOwns(context))enhanceBookingJoinOverlay({force:true});},delay);
   }
@@ -78240,11 +78398,15 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     var view=bookingController.view;
     if(bookingIsMinute(data)&&(state.phase==='cancel_retry'||!view||view.required!==false&&!view.ready))return '';
     var scheduledAt=secondsToMs(data.booking&&data.booking.scheduled_at);
-    if(scheduledAt&&scheduledAt>now)return 'Your appointment is scheduled for '+new Date(scheduledAt).toLocaleString()+'. This page will update when the expert starts it.';
+    if(scheduledAt&&scheduledAt>now)return 'Reopen this link at your appointment time. Your session will open here when the expert starts it.';
     return 'Waiting for the expert to start your session. This page will update automatically.';
   }
   function renderBookingJoinStatus(data,options){
     options=options||{};var status=document.getElementById('ob-booking-join-status');if(!status)return;
+    var context=bookingController.context;
+    window.OBReaderBookingActions?.renderAppointment(options.lifecycle?bookingController.data:data,BASE,context,
+      function(){return bookingControllerOwns(context)&&!bookingController.busy;},
+      function(){enhanceBookingJoinOverlay({force:true,focus:true});});
     var copy=options.hide?'':options.loading?'Checking your booking securely...':bookingJoinStatus(data,Date.now());
     if(status.textContent!==copy)status.textContent=copy;
     if(status.hidden!==!copy)status.hidden=!copy;
@@ -78398,26 +78560,36 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     media.promise=request;return request;
   }
   function renderBookingLogin(card){
-    bookingHeading(card,'Sign in to confirm payment');
-    bookingCopy(card,'This booking link can be opened on another device. Sign in with the account used for the booking, then you can confirm payment here.');
-    var actions=bookingActions(card);actions.appendChild(bookingButton('ob-booking-auth-signin','Sign in to continue','btn-primary',window.obOpenScheduledBookingSignIn));
+    var viewer=window.obPublicViewer?.();
+    if(viewer?.staff){
+      bookingHeading(card,'This is a client link');
+      bookingCopy(card,'To view a client appointment, open this link in a private window and sign in with the account used to book.');
+      var dashboard=document.createElement('a');
+      dashboard.href=viewer.dashboard;dashboard.textContent='Open my dashboard';dashboard.className='btn btn-secondary';
+      bookingActions(card).appendChild(dashboard);return;
+    }
+    bookingHeading(card,bookingController.accessDenied?'Check your account':'Sign in to view your booking');
+    bookingCopy(card,bookingController.accessDenied?bookingController.error:'Use the account you booked with. You’ll return here to view the details, make changes or join.');
+    var actions=bookingActions(card);actions.appendChild(bookingButton('ob-booking-auth-signin',bookingController.accessDenied?'Sign in again':'Sign in to continue','btn-primary',window.obOpenScheduledBookingSignIn));
   }
   function renderBookingUnavailable(card,view){
     var future=view&&view.availableAt&&view.availableAt>Date.now();
-    bookingHeading(card,future?'Payment confirmation opens closer to your session':'Payment confirmation is not available yet');
+    bookingHeading(card,future?'No payment action needed yet':'Checking when you can confirm your card');
     var copy=future
-      ? 'You can confirm payment from '+new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(view.availableAt))+' · '+Intl.DateTimeFormat().resolvedOptions().timeZone+'. This page will update automatically.'
-      : 'There is nothing to do right now. This page will refresh payment readiness automatically.';
+      ? 'Reopen this link from '+new Date(view.availableAt).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})+' to approve a temporary card hold. You’ll only pay for the session time you use.'
+      : 'Card confirmation isn’t open yet. This page will check again automatically.';
     bookingCopy(card,copy);
-    var actions=bookingActions(card);actions.appendChild(bookingButton('ob-booking-auth-refresh','Refresh readiness','btn-secondary',function(){enhanceBookingJoinOverlay({force:true,focus:true});}));
+    bookingCopy(card,'At your appointment time, stay on this page. Your session will open here when the expert starts it.');
+    var actions=bookingActions(card);actions.appendChild(bookingButton('ob-booking-auth-refresh','Check status','btn-secondary',function(){enhanceBookingJoinOverlay({force:true,focus:true});}));
   }
   function renderBookingAuthorization(card,view){
-    bookingHeading(card,'Confirm your payment method before the live session');
+    bookingHeading(card,'Approve a temporary card hold');
+    bookingCopy(card,'This step won’t start your session. Stay on this page at your appointment time to join when the expert starts it.');
     if(view&&view.expired)bookingCopy(card,'The previous temporary authorization expired. Confirm again to get ready.');
     var disclosure=bookingCopy(card,authorizationPolicy.copy('scheduled-consent'));
     disclosure.id='ob-booking-auth-policy-disclosure';disclosure.setAttribute('data-ob-session-authorization-copy','scheduled-consent');authorizationPolicy.render(disclosure);
     var actions=bookingActions(card);
-    actions.appendChild(bookingButton('ob-booking-auth-submit','Confirm payment & get ready','btn-primary',function(){authorizeScheduledBooking(false);}));
+    actions.appendChild(bookingButton('ob-booking-auth-submit','Approve card hold','btn-primary',function(){authorizeScheduledBooking(false);}));
     var change=bookingButton('ob-booking-auth-change','Use a different card','btn-secondary',window.obShowScheduledBookingCard);
     change.style.display=bookingController.error?'inline-flex':'none';actions.appendChild(change);
     var wrap=document.createElement('div');wrap.id='ob-booking-auth-card-wrap';
@@ -78426,14 +78598,14 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     var optIn=document.createElement('input');optIn.type='checkbox';optIn.id='ob-booking-save-for-future';optIn.autocomplete='off';
     choice.append(optIn,document.createTextNode('Save this payment method for next time'));wrap.appendChild(choice);
     var cardActions=document.createElement('div');cardActions.className='ob-booking-auth-actions';
-    cardActions.appendChild(bookingButton('ob-booking-auth-save','Confirm payment','btn-primary',function(){authorizeScheduledBooking(true);}));
+    cardActions.appendChild(bookingButton('ob-booking-auth-save','Approve card hold','btn-primary',function(){authorizeScheduledBooking(true);}));
     wrap.appendChild(cardActions);card.appendChild(wrap);
     var error=document.createElement('div');error.className='ob-booking-auth-error';error.setAttribute('role','alert');error.textContent=bookingController.error||'';
     if(bookingController.error)error.style.display='block';card.appendChild(error);
   }
   function renderBookingLifecycleCard(lifecycle,options){
     options=options||{};var overlay=document.getElementById('booking-join-overlay');if(!overlay)return;
-    var panel=overlay.firstElementChild;if(!panel)return;renderBookingJoinStatus(null,{hide:true});var card=bookingCard(panel);
+    var panel=overlay.firstElementChild;if(!panel)return;renderBookingJoinStatus(null,{hide:true,lifecycle:true});var card=bookingCard(panel);
     if(bookingController.card){
       try{if(typeof bookingController.card.clear==='function')bookingController.card.clear();}catch(e){}
       try{if(typeof bookingController.card.unmount==='function')bookingController.card.unmount();}catch(e2){}
@@ -78457,6 +78629,10 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
       headingText='Booking declined';copy='The expert was unable to accept this booking.';
     }else if(lifecycle.status==='expired'){
       headingText='Booking expired';copy='This booking can no longer be joined.';
+    }else if(lifecycle.status==='closed'){
+      headingText='Appointment time has passed';copy='This session can no longer be started. Contact the expert to arrange another time.';
+    }else if(lifecycle.status==='invalid_time'){
+      headingText='Appointment time unavailable';copy='Please contact the expert to check your booking time.';
     }else if(lifecycle.status==='no_show'){
       headingText='Booking closed';copy='This scheduled session was marked as a no-show.';
     }
@@ -78494,7 +78670,7 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
   }
   function renderBookingCard(data,options){
     options=options||{};var overlay=document.getElementById('booking-join-overlay');if(!overlay)return;
-    var panel=overlay.firstElementChild;if(!panel)return;renderBookingJoinStatus(data);var card=bookingCard(panel);
+    var panel=overlay.firstElementChild;if(!panel)return;renderBookingJoinStatus(data,{hide:!data});var card=bookingCard(panel);
     if(bookingController.card){
       try{if(typeof bookingController.card.unmount==='function')bookingController.card.unmount();}catch(e){}
       try{if(typeof bookingController.card.destroy==='function')bookingController.card.destroy();}catch(e2){}
@@ -78502,9 +78678,9 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     }
     card.replaceChildren();
     var heading;
-    if(!authToken())renderBookingLogin(card);
+    if(!authToken()||bookingController.accessDenied||window.obPublicViewer?.().staff)renderBookingLogin(card);
     else if(!data){
-      bookingHeading(card,'Checking payment readiness');bookingCopy(card,bookingController.error||'This page will update as soon as payment confirmation is available.');
+      bookingHeading(card,'We couldn’t load your booking');bookingCopy(card,bookingController.error||'Try again in a moment.');
       bookingActions(card).appendChild(bookingButton('ob-booking-auth-refresh','Try again','btn-secondary',function(){enhanceBookingJoinOverlay({force:true,focus:true});}));
     }else if(!bookingIsMinute(data)||bookingController.view&&bookingController.view.required===false){
       if(bookingIsMinute(data)){
@@ -78521,7 +78697,7 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
       var readyCents=bookingController.view.amountCents||bookingController.authorizationAmountCents;
       var readyCurrency=bookingController.view.currency||bookingController.authorizationCurrency;
       var readyLabel=readyCents==null?'Temporary authorization approved':authorizationPolicy.copy('approved',readyCents,readyCurrency);
-      bookingHeading(card,'\u2713 '+readyLabel,true);bookingCopy(card,'You will only be charged for the session time you use. The expert can now start the session.');
+      bookingHeading(card,'\u2713 '+readyLabel,true);bookingCopy(card,'This is a temporary hold. You’ll only be charged for the session time you use.');
     }else if(!bookingController.view||!bookingController.view.available)renderBookingUnavailable(card,bookingController.view);
     else renderBookingAuthorization(card,bookingController.view);
     if(authToken()&&data&&bookingMediaChannel(data))renderBookingMediaPreflight(card,data);
@@ -78597,15 +78773,16 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     var disclosedPolicy=authorizationPolicy.disclosedSnapshot(document.getElementById('ob-booking-auth-policy-disclosure'));
     var saveForFuture=useReplacement&&document.getElementById('ob-booking-save-for-future')?.checked===true;
     var data=await loadBookingAuthorizationData(true,context);
-    if(!bookingControllerOwns(context)||!data||bookingController.busy)return;
+    if(!bookingControllerOwns(context)||bookingController.busy)return;
+    if(!data){renderBookingCard(null,{focus:true});return;}
     if(applyBookingLifecycle(data,{focus:true}))return;
     var view=bookingController.view;
     if(!bookingIsMinute(data)||view&&(view.ready||view.required===false)){renderBookingCard(data,{focus:true});scheduleBookingRefresh(view);return;}
-    if(!view||!view.available){renderBookingCard(data,{focus:true});return;}
+    if(!view||!view.available){renderBookingCard(data,{focus:true});scheduleBookingRefresh(view);return;}
     var booking=data.booking||{};var expertId=booking.expert_id||(data.expert&&(data.expert.user_id||data.expert.id))||currentExpertId();
     var channel=String(booking.channel||'chat').toLowerCase();var button=document.getElementById(useReplacement?'ob-booking-auth-save':'ob-booking-auth-submit');
     var error=document.querySelector('.ob-booking-auth-error');var actionSeq=++bookingController.actionSeq;bookingController.busy=true;bookingController.error='';
-    if(button){button.disabled=true;button.textContent=useReplacement?'Confirming payment method...':'Confirming payment...';}if(error){error.style.display='none';error.textContent='';}
+    if(button){button.disabled=true;button.textContent='Requesting hold…';}if(error){error.style.display='none';error.textContent='';}
     try{
       var validatedPolicy=await ensureDisclosedPolicy(expertId,disclosedPolicy,null,true);
       if(!bookingControllerOwns(context)||bookingController.actionSeq!==actionSeq)return;
@@ -78630,7 +78807,7 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
       }
       bookingController.error=bookingWindowError(errorValue);if(error){error.textContent=bookingController.error;error.style.display='block';}
       var change=document.getElementById('ob-booking-auth-change');if(change)change.style.display='inline-flex';
-      if(button){button.disabled=false;button.textContent=useReplacement?'Confirm payment':'Try payment confirmation again';}
+      if(button){button.disabled=false;button.textContent='Try again';}
     }finally{if(bookingControllerOwns(context)&&bookingController.actionSeq===actionSeq)bookingController.busy=false;}
   }
   window.obAuthorizeScheduledBooking=function(){return authorizeScheduledBooking(false);};
@@ -78649,8 +78826,13 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
   };
   async function enhanceBookingJoinOverlay(options){
     options=options||{};var overlay=document.getElementById('booking-join-overlay');if(!overlay||!bookingIdFromUrl())return;
-    if(!authToken()){renderBookingCard(null,options);return;}
+    if(!authToken()||window.obPublicViewer?.().staff){renderBookingCard(null,options);return;}
     var context=bookingOperationContext();
+    if(!context){
+      bookingController.accessDenied=true;
+      bookingController.error='Sign in with the account you used to book.';
+      renderBookingCard(null,options);return;
+    }
     if(!bookingControllerOwns(context)||!bookingController.data)renderBookingJoinStatus(null,{loading:true});
     var data=await loadBookingAuthorizationData(options.force!==false,context);
     if(!bookingControllerOwns(context))return;
@@ -78658,13 +78840,8 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     renderBookingCard(data,options);scheduleBookingRefresh(bookingController.view);
   }
   if(bookingIdFromUrl()){
-    var bookingEnhanceTimer=null;function scheduleBookingEnhance(){clearTimeout(bookingEnhanceTimer);bookingEnhanceTimer=setTimeout(function(){enhanceBookingJoinOverlay({force:true});},40);}
-    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',scheduleBookingEnhance,{once:true});else scheduleBookingEnhance();
-    if(window.MutationObserver)new MutationObserver(function(mutations){
-      for(var i=0;i<mutations.length;i++)for(var j=0;j<mutations[i].addedNodes.length;j++){
-        var node=mutations[i].addedNodes[j];if(node&&node.nodeType===1&&(node.id==='booking-join-overlay'||(node.querySelector&&node.querySelector('#booking-join-overlay')))){scheduleBookingEnhance();return;}
-      }
-    }).observe(document.body,{childList:true,subtree:true});
+    function showScheduledBooking(){enhanceBookingJoinOverlay({force:true});}
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',showScheduledBooking,{once:true});else showScheduledBooking();
   }
 
   window.startBookingSession=function(bookingId,sourceButton){

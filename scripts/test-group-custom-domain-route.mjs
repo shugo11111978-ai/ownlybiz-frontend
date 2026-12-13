@@ -25,7 +25,10 @@ async function fixture({host='lunapsychics.com',paid=false,profileDelay=20,roomD
     replies.push(kind);if(kind===firstKind)releaseFirst();
   }
   const room={id:paid?'paid-room':'free-room',title:paid?'Paid group fixture':'Free group fixture',description:'A full application custom-domain group route.',status:'scheduled',format:'interactive',ticket_price:paid?0.5:0,currency:'usd',registration_mode:'open',visibility:'site',scheduled_start_at:1900000000,timezone:'UTC',duration_minutes:60,capacity_limit:25,available_seats:25,confirmed_count:0,expert};
-  if(canonical)room.group_url='https://lunapsychics.com/group/'+room.id;
+  if(canonical){
+    room.expert={...expert,primary_domain:{custom_domain:'lunapsychics.com',custom_domain_verified:true}};
+    room.group_url='https://lunapsychics.com/group/'+room.id;
+  }
   const query='?group_ticket=success&registration_id=fixture-registration&checkout_session_id=fixture-checkout&invite=keep-me';
   const groupPath='/group/'+room.id+query;
   await context.route('**/*',async route=>{
@@ -37,7 +40,8 @@ async function fixture({host='lunapsychics.com',paid=false,profileDelay=20,roomD
       return route.fulfill({status:404,body:''});
     }
     let body={success:true};
-    if(url.pathname.startsWith('/api/group-sessions/public/rooms/')){await delayReply('room',roomDelay);body={success:true,room:{...room,viewer_registration:confirmed?{id:'fixture-registration',status:'confirmed',payment_status:'paid'}:null}};}
+    if(url.pathname==='/api/security/config')body={success:true,security:{turnstile_actions:[]}};
+    else if(url.pathname.startsWith('/api/group-sessions/public/rooms/')){await delayReply('room',roomDelay);body={success:true,room:{...room,viewer_registration:confirmed?{id:'fixture-registration',status:'confirmed',payment_status:'paid'}:null}};}
     else if(url.pathname==='/api/auth/login')body={success:true,token,user};
     else if(url.pathname==='/api/auth/me')body={success:true,user};
     else if(url.pathname==='/api/group-sessions/registrations/fixture-registration/confirm-checkout'){confirmed=true;body={success:true,registration:{id:'fixture-registration',status:'confirmed',payment_status:'paid'}};}

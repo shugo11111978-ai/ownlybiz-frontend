@@ -41,11 +41,30 @@
     }catch(ignore){}
     return '/login?verified=email&setup=publish';
   }
-  function render(title,message,ok){
+  function clientReturn(data){
+    var slug=String(data.client_expert_slug||'');
+    var path=/^[a-z0-9][a-z0-9_-]{0,99}$/i.test(slug)?'/'+encodeURIComponent(slug):'';
+    // Only use the server's confirmed account owner, never a URL parameter.
+    try{
+      var destination=new URL(data.client_expert_url);
+      if(destination.protocol==='https:'&&!destination.username&&!destination.password&&
+        (destination.pathname==='/'||destination.pathname===path))
+        return destination.origin+destination.pathname;
+    }catch(ignore){}
+    return path;
+  }
+  function render(title,message,ok,client){
     document.getElementById('ob-verification-title').textContent=title;
     document.getElementById('ob-verification-message').textContent=message;
     var button=document.getElementById('ob-verify-login-btn');
     if(readerInvitation){button.hidden=true;button.onclick=null;return;}
+    if(client){
+      var destination=clientReturn(client);
+      button.hidden=!destination;
+      button.textContent='Return to '+(client.client_expert_name||'your expert');
+      button.onclick=destination?function(){root.location.assign(destination);}:null;
+      return;
+    }
     button.hidden=false;button.textContent=ok?'Continue to dashboard':'Go to login';
     button.onclick=function(){
       if(!ok){root.location.assign('/login');return;}
@@ -62,6 +81,18 @@
       if(data.success!==true)throw new Error('Email verification could not be confirmed. Please request a new email.');
       if(readerInvitation){
         render('Email verified','Return to the reader invitation tab to review and join the business. If you closed it, reopen the original invitation email and select its invitation link.',true);
+        return;
+      }
+      if(data.role==='client'&&!data.client_expert_id){
+        render('Email verified','Your reader account is verified. Continue to your Ownlybiz workspaces.',true);
+        var readerButton=document.getElementById('ob-verify-login-btn');
+        readerButton.textContent='Continue to workspaces';
+        readerButton.onclick=function(){root.location.assign('/workspaces');};
+        return;
+      }
+      if(data.role==='client'){
+        var expert=data.client_expert_name||'your expert';
+        render('Email verified','Your client account with '+expert+' is verified. Return to their website to continue.',true,data);
         return;
       }
       rememberSetup();

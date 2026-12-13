@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 const {chromium,webkit}=createRequire(import.meta.url)(process.env.OWNLYBIZ_PLAYWRIGHT_PATH||'playwright');
 const root=path.resolve(process.env.OWNLYBIZ_FRONTEND_ROOT||fileURLToPath(new URL('../',import.meta.url)));
 const source=fs.readFileSync(path.join(root,'index.html'),'utf8');
-const user={id:'fixture',role:'client',name:'Sample Client',email:'client@example.test'};
+const user={id:'fixture',role:'client',client_expert_id:'sample',client_expert_slug:'sample',name:'Sample Client',email:'client@example.test'};
 const token='fixture.'+Buffer.from(JSON.stringify({...user,exp:4102444800})).toString('base64url')+'.test';
 const seller={id:'sample',name:'Sample Expert',slug:'sample'};
 const disclosure={token:'fixture',seller_name:seller.name,early_service:true,protected_countries:['GB'],
@@ -18,7 +18,7 @@ const payment={checkout_ui:'embedded',checkout_session_id:'cs_test_ticket',clien
 async function purchase(engine,width,height) {
   const browser=await engine.launch(engine===chromium&&process.env.OWNLYBIZ_CHROME_PATH?{executablePath:process.env.OWNLYBIZ_CHROME_PATH}:{});
   const context=await browser.newContext({viewport:{width,height},isMobile:width<600,hasTouch:width<600,serviceWorkers:'block'});
-  const page=await context.newPage(), errors=[], purchases=[];
+  const page=await context.newPage(), errors=[], purchases=[], logins=[];
   page.setDefaultTimeout(6000);
   page.on('pageerror',error=>errors.push(error.message));
   const room={id:'fixture',title:'Sample workshop',status:'scheduled',format:'workshop',expert_id:seller.id,expert:seller,
@@ -34,7 +34,10 @@ async function purchase(engine,width,height) {
     if(request.isNavigationRequest())return route.fulfill({contentType:'text/html',body:source});
     const reply={success:true};
     if(pathname==='/api/security/config')reply.security={turnstile_actions:[]};
-    if(pathname==='/api/auth/login')Object.assign(reply,{token,user});
+    if(pathname==='/api/auth/login'&&request.method()==='POST'){
+      logins.push(request.postDataJSON());
+      Object.assign(reply,{token,user});
+    }
     if(pathname==='/api/auth/me')reply.user=user;
     if(pathname==='/api/group-sessions/public/rooms/fixture')reply.room=room;
     if(pathname==='/api/group-sessions/rooms/fixture/register'&&request.method()==='POST'){
@@ -72,6 +75,9 @@ async function purchase(engine,width,height) {
     await page.locator('#clm-login-fields button').first().click();
     const buy=page.getByRole('button',{name:'Buy Ticket'});
     await buy.waitFor();
+    assert.equal(logins.length,1);
+    assert.equal(logins[0].expert_id,seller.id);
+    assert.equal(logins[0].expert_slug,seller.slug);
     const terms=page.locator('#ob-group-ticket-terms');
     assert.match(await terms.innerText(),/at the scheduled time/);
     await buy.click();

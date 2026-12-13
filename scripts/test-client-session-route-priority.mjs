@@ -26,7 +26,7 @@ function range(start, end, from = 0, source = html) {
 const guard = script('ownlybiz-public-domain-shell-guard-20260614');
 const authOwner = red || prepRed ? html : readFileSync(new URL('../assets/auth-session.js', import.meta.url), 'utf8');
 if (!red && !prepRed) assert(html.includes('<script src="/assets/auth-session.js"></script>'));
-const auth = range('    window.obAuthPrincipalFingerprint =', '    window.obBeginAuthAttempt =', 0, authOwner);
+const auth = range(red || prepRed ? '    window.obAuthPrincipalFingerprint =' : '    function supportStorageOnly()', '    window.obBeginAuthAttempt =', 0, authOwner);
 const firstPaint = scripts.find(match => match[2].includes('window.__obReleasePublicFirstPaintShell = function'))?.[2];
 assert(firstPaint);
 const expertRoute = range('  function applyExpertRoute(', '  function dashRouteStillCurrent(');
@@ -54,7 +54,7 @@ function node(id, initial = []) {
   };
 }
 function jwt(id = 'client-a', role = 'client', generation = 1) {
-  return 'qa.' + Buffer.from(JSON.stringify({ id, role, tenant_id: 'tenant-a', generation })).toString('base64url') + '.offline';
+  return 'qa.' + Buffer.from(JSON.stringify({ id, role, tenant_id: 'tenant-a', client_expert_id: role==='client'?'expert-a':undefined, generation })).toString('base64url') + '.offline';
 }
 function harness({ host = 'query', delivery = true, credential = jwt() } = {}) {
   let now = 0, order = 0, expired = false, publicRenders = 0, requested = 'book', loads = 0, pageChanges = 0, launchHook = null, permitRequest = false;
@@ -133,7 +133,15 @@ function harness({ host = 'query', delivery = true, credential = jwt() } = {}) {
   };
   context.window = context; vm.createContext(context);
   const run = source => new vm.Script(source).runInContext(context);
-  run(auth); run(firstPaint); run(phone + launch + requestBegin + liveAuthorizationOptions + authorizationBegin + rememberResume);
+  run(auth);
+  if(!red&&!prepRed){
+    if(credential && credential.startsWith('qa.')){
+      const user=JSON.parse(Buffer.from(credential.split('.')[1],'base64url').toString());
+      if(user.role==='client')storage.set('ob_client_account_v1:expert-a',JSON.stringify({user,token:credential}));
+    }
+    context.OB_CLIENT_CONTEXT.bindExpert(expert.user_id,expert.slug);
+  }
+  run(firstPaint); run(phone + launch + requestBegin + liveAuthorizationOptions + authorizationBegin + rememberResume);
   const beginBeforeGuard = context._beginSession;
   run(guard); run(routerHosts + expertRoute + requestedPage + deliveryNavigation + routeApply + routePush + stabilization + '\nfunction applyPageVisibility(wc){' + pageVisibility + '}');
   function tick(target) {

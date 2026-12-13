@@ -5,7 +5,40 @@
     function supportStorageOnly(){
       try{return sessionStorage.getItem('ob_support_session')==='1'||sessionStorage.getItem('ob_auth_storage_scope')==='support';}catch(e){return false;}
     }
-    window.obAuthStorageIsSessionOnly = window.obAuthStorageIsSessionOnly || supportStorageOnly;
+    // Each public site has an independent remembered account. Only the current tab
+    // mirrors its active credential for the legacy UI. Staff keep their own keys.
+    var site = { id:'', slug:'', room:'' };
+    var authKeys = ['ob_t','ownlybiz_token','ob_client_token','ob_client_t'];
+    var profileKeys = ['ob_u','ownlybiz_user'];
+    function accountKey(){return site.id ? 'ob_client_account_v1:'+site.id : '';}
+    function claimsFor(value){
+      try{
+        var part=String(value||'').split('.')[1]||'';
+        part=part.replace(/-/g,'+').replace(/_/g,'/');
+        while(part.length%4)part+='=';
+        return JSON.parse(atob(part))||{};
+      }catch(e){return {};}
+    }
+    function clientMatches(value,user){
+      var claims=claimsFor(value);
+      if(claims.role!=='client'||!site.id||String(claims.client_expert_id||'')!==site.id)return false;
+      var id=String(claims.id||claims.sub||claims.user_id||'');
+      return !!id && (!user || (user.role==='client'&&id===String(user.id||user.user_id||'')
+        && String(user.client_expert_id||'')===site.id));
+    }
+    function removeLegacyClients(storage){
+      authKeys.forEach(function(key){
+        if(claimsFor(storage.getItem(key)).role==='client')storage.removeItem(key);
+      });
+      profileKeys.forEach(function(key){
+        try{if(JSON.parse(storage.getItem(key)||'{}').role==='client')storage.removeItem(key);}catch(e){}
+      });
+    }
+    if(!supportStorageOnly()){
+      // An older login with no owner claim cannot establish an account on any site.
+      try{removeLegacyClients(sessionStorage);removeLegacyClients(localStorage);}catch(e){}
+    }
+    window.obAuthStorageIsSessionOnly = function(){return supportStorageOnly()||!!site.id||!!site.room;};
     function markSupportStorageScope(){try{sessionStorage.setItem('ob_auth_storage_scope','support');}catch(e){}}
     window.obFriendlyLoginError = window.obFriendlyLoginError || function(err) {
       var status = err && err.status;
@@ -45,7 +78,9 @@
           localStorage.getItem('ownlybiz_token')
         ];
         for (var i = 0; i < candidates.length; i++) {
-          if (candidates[i] && !window.obIsExpiredAuthToken(candidates[i])) return candidates[i];
+          if (!candidates[i] || window.obIsExpiredAuthToken(candidates[i]))continue;
+          if (claimsFor(candidates[i]).role==='client' && !clientMatches(candidates[i]))continue;
+          return candidates[i];
         }
       } catch(e) {}
       return '';
@@ -58,7 +93,7 @@
         var id=payload.id||payload.sub||payload.user_id;
         if(!id)return '';
         var role=String(payload.role||'').toLowerCase();
-        var tenant=payload.tenant_id||payload.tenantId||payload.organization_id||payload.organizationId||payload.workspace_id||payload.workspaceId||'';
+        var tenant=payload.client_expert_id||payload.tenant_id||payload.tenantId||payload.organization_id||payload.organizationId||payload.workspace_id||payload.workspaceId||'';
         return JSON.stringify([String(id),role,String(tenant)]);
       } catch(e) { return ''; }
     };
@@ -178,30 +213,79 @@
         if (!expectedToken || !principal || principalForToken(expectedToken) !== principal) return false;
         return !(options && options.exactCredential) || expectedToken === token;
       }
-      function persist(nextToken,user,clearPreviousUser){
-        var tokenKeys=['ob_t','ownlybiz_token','ob_client_token','ob_client_t'];
+      function persist(nextToken,user,clearPreviousUser,restoring){
+        var client=roleForToken(nextToken||token)==='client';
         try{
-          var scoped=supportStorageOnly(),stores=scoped?[sessionStorage]:[sessionStorage,localStorage];
+          var scoped=supportStorageOnly(),stores=(scoped||client)?[sessionStorage]:[sessionStorage,localStorage];
           if(scoped)markSupportStorageScope();
           stores.forEach(function(storage){
-            if(nextToken)tokenKeys.forEach(function(key){storage.setItem(key,nextToken);});
-            else tokenKeys.forEach(function(key){storage.removeItem(key);});
+            if(nextToken)authKeys.forEach(function(key){storage.setItem(key,nextToken);});
+            else authKeys.forEach(function(key){storage.removeItem(key);});
             if(user){var encoded=JSON.stringify(user);storage.setItem('ob_u',encoded);storage.setItem('ownlybiz_user',encoded);}
             else if(clearPreviousUser||!nextToken)['ob_u','ownlybiz_user'].forEach(function(key){storage.removeItem(key);});
             if(!nextToken){['ob_support_session','ob_support_session_meta','ob_live_authorization','ob_hpm'].forEach(function(key){storage.removeItem(key);});}
           });
+          if(client&&!scoped&&!restoring&&accountKey()){
+            if(!nextToken)localStorage.removeItem(accountKey());
+            else {
+              var savedUser=user||JSON.parse(sessionStorage.getItem('ob_u')||'null');
+              if(savedUser&&clientMatches(nextToken,savedUser))
+                localStorage.setItem(accountKey(),JSON.stringify({token:nextToken,user:savedUser}));
+            }
+          }
         }catch(e){}
       }
 
-      function applyInstall(nextToken,user,reason){
+      function applyInstall(nextToken,user,reason,restoring){
         nextToken=String(nextToken||'').trim();
+        if((roleForToken(nextToken)==='client'||user?.role==='client')&&!clientMatches(nextToken,user))
+          throw new Error('Sign in with the client account for this expert.');
         var previousToken=token;
         var kind=reason||classify(nextToken,previousToken);
-        if(kind==='unchanged'){if(user||!nextToken)persist(nextToken,user,!nextToken);return immutableSnapshot('client');}
+        if(kind==='unchanged'){if(user||!nextToken)persist(nextToken,user,!nextToken,restoring);return immutableSnapshot('client');}
         var transition=prepare(nextToken,kind,previousToken);
-        persist(nextToken,user,kind==='identity_changed'||kind==='login'||kind==='logout');
+        persist(nextToken,user,kind==='identity_changed'||kind==='login'||kind==='logout',restoring);
         return commit(transition);
       }
+      function restoreClient(){
+        if(supportStorageOnly()||(role&&role!=='client'))return;
+        var saved=null;
+        try{if(accountKey())saved=JSON.parse(localStorage.getItem(accountKey())||'null');}catch(e){}
+        var valid=saved&&saved.token&&saved.user&&clientMatches(saved.token,saved.user)&&!window.obIsExpiredAuthToken(saved.token);
+        var selected=valid?saved.token:'';
+        if(token===selected)return;
+        invalidateAuthAttempt();
+        // Moving to another site tears down pending requests, media and private
+        // views without signing out or erasing the first site's saved account.
+        applyInstall(selected,valid?saved.user:null,null,true);
+      }
+      function bindExpert(id,slug,room){
+        id=String(id||'').trim();
+        slug=String(slug||'').trim().toLowerCase();
+        room=String(room||'');
+        if(site.id===id&&site.slug===slug&&site.room===room)return;
+        site={id:id,slug:slug,room:room};
+        if(supportStorageOnly()||(role&&role!=='client'))return;
+        invalidateAuthAttempt();
+        restoreClient();
+      }
+      function beginWebsite(slug){
+        slug=String(slug||'').trim().toLowerCase();
+        if(site.room||site.slug!==slug)bindExpert('',slug,'');
+      }
+      function beginRoom(room){
+        if(site.room!==String(room||''))bindExpert('','',room);
+      }
+      function expertContext(){
+        return {expert_id:site.id,expert_slug:site.slug,expert_domain:String(location.hostname||'').toLowerCase()};
+      }
+      window.addEventListener('storage',function(event){
+        if(!site.id||!event||event.key!==accountKey())return;
+        restoreClient();
+      });
+      window.addEventListener('pageshow',function(event){
+        if(event.persisted&&site.id)restoreClient();
+      });
       function install(nextToken,user,reason){invalidateAuthAttempt();return applyInstall(nextToken,user,reason);}
       function commitAuthAttempt(attempt,nextToken,user,reason){
         if(!isAuthAttemptCurrent(attempt))return null;
@@ -210,6 +294,7 @@
       }
       return {
         capture:immutableSnapshot, isCurrent:isCurrent, isTokenCurrent:isTokenCurrent,
+        bindExpert:bindExpert, beginWebsite:beginWebsite, beginRoom:beginRoom, expertContext:expertContext, clientMatches:clientMatches,
         install:install, clear:function(reason){return install('',null,reason||'logout');}, classify:classify, register:register,
         cancelAuthAttempt:invalidateAuthAttempt,beginAuthAttempt:beginAuthAttempt,isAuthAttemptCurrent:isAuthAttemptCurrent,commitAuthAttempt:commitAuthAttempt,
         principal:function(){ return principal; }, token:function(){ return token; }, principalForToken:principalForToken, roleForToken:roleForToken,
@@ -279,7 +364,7 @@
           var user=JSON.parse(encoded[i]);
           var userId=String(user&&(user.id||user.user_id)||'');
           var userRole=String(user&&user.role||'').toLowerCase();
-          if(userId===tokenId&&userRole===tokenRole)return user;
+          if(userId===tokenId&&userRole===tokenRole&&(userRole!=='client'||clientMatches(token,user)))return user;
         }catch(e){}
       }
       return null;
@@ -311,8 +396,9 @@
     };
     window.addEventListener('storage',function(event){
       if(!event||['ob_t','ownlybiz_token','ob_client_token'].indexOf(event.key)<0)return;
-      if(supportStorageOnly())return;
+      if(supportStorageOnly()||window.OB_CLIENT_CONTEXT.capture().role==='client')return;
       var next=String(event.newValue||'');
+      if(claimsFor(next).role==='client'||claimsFor(event.oldValue).role==='client')return;
       if(next===window.OB_CLIENT_CONTEXT.token())return;
       if(next)window.obInstallAuthSession(next,null);else window.obClearAuthSession();
     });
@@ -347,6 +433,20 @@
         else if (resolved || hadToken) window.obClearAuthSession();
       } catch(e) {}
     })();
+    // The server-rendered profile identifies the website before checkout or
+    // private widgets initialize. Client-rendered profiles bind on acceptance.
+    var preload=window.__OB_PRELOADED_EXPERT__;
+    if(preload&&preload.expert&&!/^\/group(?:\/|$)/.test(location.pathname||'')){
+      var expert=preload.expert,host=String(location.hostname||'').toLowerCase();
+      var slug=String(preload.slug||expert.slug||'').toLowerCase();
+      var platform=/^(?:www\.)?ownlybiz\.com$|\.vercel\.app$|^localhost$|^127\.0\.0\.1$/.test(host);
+      var first=String(location.pathname||'').split('/').filter(Boolean)[0]||'';
+      if(slug&&(!preload.host||preload.host.toLowerCase()===host)
+        &&(!platform||first.toLowerCase()===slug||window.__OB_EXPERT_DELIVERY__===true)
+        &&(!expert.slug||expert.slug.toLowerCase()===slug)){
+        window.OB_CLIENT_CONTEXT.bindExpert(expert.user_id||expert.id,slug);
+      }
+    }
     // A saved return route can belong to a different account in this tab.
     // Match the existing route role gates before leaving a successful login.
     window.obLoginReturnPath = function(value, role) {

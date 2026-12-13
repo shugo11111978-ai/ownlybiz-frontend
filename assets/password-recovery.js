@@ -27,7 +27,8 @@
   }
 
   function contextSlug(){
-    var context = window.obClientSignupExpertContext ? window.obClientSignupExpertContext() : {};
+    var context = window.OB_CLIENT_CONTEXT?.expertContext?.() || {};
+    if(context.expert_id && !context.expert_slug) return '';
     var slug = context.expert_slug || '';
     if(!slug){
       var first = (location.pathname || '').split('/').filter(Boolean)[0] || '';
@@ -135,6 +136,7 @@
     if(activeDialog) { activeDialog.querySelector('input').focus(); return false; }
     styles();
     var platform = options.platform === true, slug = platform ? '' : (options.slug || contextSlug());
+    var expertId = !platform && window.OB_CLIENT_CONTEXT?.expertContext?.().expert_id;
     var source = document.getElementById(options.emailId || ''), previousFocus = document.activeElement;
     var overlay = document.createElement('div'); overlay.className = 'ob-recovery-overlay';
     overlay.innerHTML = '<form class="ob-recovery-card" role="dialog" aria-modal="true" aria-labelledby="ob-forgot-title">' + header() + '<h2 id="ob-forgot-title">Forgot your password?</h2><p>Enter your account email and we’ll send you a link to choose a new password.</p><label for="ob-forgot-email">Email address</label><input id="ob-forgot-email" name="email" type="email" autocomplete="email" required maxlength="254"><p data-recovery-message role="status" aria-live="polite" hidden></p><button class="ob-recovery-submit" type="submit">Send reset link</button><button class="ob-recovery-back" type="button">Back to sign in</button></form>';
@@ -159,7 +161,14 @@
       if(!platform && !brandReady){ message(form, 'Your expert’s page is still loading. Please try again in a moment.', true); return; }
       busy = true; submit.disabled = true; back.disabled = true; email.disabled = true; form.setAttribute('aria-busy','true'); submit.textContent = 'Sending…'; message(form, '', false);
       try {
-        var body = { email: email.value.trim() }; if(!platform) body.expert_slug = slug;
+        var body = { email: email.value.trim() };
+        if(!platform){
+          var current = window.OB_CLIENT_CONTEXT?.expertContext?.() || {};
+          if(expertId && current.expert_id !== expertId) throw new Error('The expert changed. Reopen password recovery from the correct website.');
+          if(expertId) body.expert_id = expertId;
+          if(slug) body.expert_slug = slug;
+          if(current.expert_domain) body.expert_domain = current.expert_domain;
+        } else if(options.account_context==='reader') body.account_context = 'reader';
         await post('/api/auth/forgot-password', body, owner.signal);
         if(owner.signal.aborted)return;
         message(form, 'If an account matches that email, a reset link is on its way. Check your inbox and spam folder. The link expires in one hour.', false);
@@ -168,7 +177,10 @@
       finally { if(owner.signal.aborted)return;busy = false; submit.disabled = false; back.disabled = false; email.disabled = false; form.setAttribute('aria-busy','false'); }
     };
     document.body.appendChild(overlay); activeDialog = overlay;
-    loadBrand(form, slug, platform).then(function(scope){if(activeDialog!==overlay || !overlay.isConnected)return;slug=scope.slug;brandReady=true;submit.disabled=false;}).catch(function(error){if(activeDialog!==overlay || !overlay.isConnected)return;message(form,error.message,true);submit.disabled=true;});
+    // An invitation-only room may provide its owner ID without a public profile.
+    if(expertId && !slug && platformHost()){
+      applyBrand(form, brand({}, false));brandReady=true;submit.disabled=false;
+    } else loadBrand(form, slug, platform).then(function(scope){if(activeDialog!==overlay || !overlay.isConnected)return;slug=scope.slug;brandReady=true;submit.disabled=false;}).catch(function(error){if(activeDialog!==overlay || !overlay.isConnected)return;message(form,error.message,true);submit.disabled=true;});
     email.focus(); return false;
   }
   function renderResetRoute(){

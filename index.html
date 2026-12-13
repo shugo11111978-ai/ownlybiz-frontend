@@ -380,20 +380,17 @@ window.addEventListener('popstate', function (event) {
   }
 })();
 </script>
+<script src="/assets/auth-session.js"></script>
 <script>
 (function(){
+  // Only accepted expert profiles and public group rooms can choose an account.
+  window.obClientLoginContext = function(){
+    var context = window.OB_CLIENT_CONTEXT.expertContext();
+    if(!context.expert_id) throw new Error('Please wait for the expert’s page to load, then try again.');
+    return context;
+  };
   window.obClientSignupExpertContext = function(){
-    var expert = window._currentExpert || {};
-    var host = String(location.hostname || '').toLowerCase();
-    var path = String(location.pathname || '');
-    var slug = expert.slug || window._currentExpertSlug || window._browseExpert || '';
-    var sub = host.match(/^([^.]+)\.ownlybiz\.com$/);
-    if(!slug && sub && sub[1] !== 'www') slug = sub[1];
-    if(!slug && (host === 'ownlybiz.com' || host === 'www.ownlybiz.com')) {
-      var reserved = window.obPlatformRouteRoots || {};
-      var first = (path.split('/').filter(Boolean)[0] || '').toLowerCase();
-      slug = reserved[first] ? '' : first;
-    }
+    var scope = window.obClientLoginContext();
     var marketingOptIn = Array.prototype.slice.call(document.querySelectorAll('[data-ob-client-email-optin]')).some(function(input){
       if(!input || !input.checked) return false;
       var box = input.closest('#booking-overlay,#client-login-modal,#bfl-overlay,.ob-group-registration,.ob-group-auth');
@@ -403,15 +400,12 @@ window.addEventListener('popstate', function (event) {
       }
       return !!(input.offsetWidth || input.offsetHeight || input.getClientRects().length);
     });
-    return {
-      expert_id: expert.user_id || expert.id || window._currentExpertId || window._obPendingExpertId || '',
-      expert_slug: slug || '',
-      expert_domain: host || '',
+    return Object.assign(scope, {
       marketing_opt_in: marketingOptIn,
       email_marketing_opt_in: marketingOptIn,
       marketing_consent: marketingOptIn,
       consent_source: marketingOptIn ? 'client_signup' : ''
-    };
+    });
   };
 })();
 </script>
@@ -14379,7 +14373,6 @@ async function savePaymentConfig() {
       window.OWNLY_API = window.OWNLYBIZ_API_URL;
     }
   </script>
-  <script src="/assets/auth-session.js"></script>
   <script src="/assets/support-settings.js"></script>
   <script src="/assets/auth-mfa.js"></script>
   <script src="/assets/platform-auth.js"></script>
@@ -16159,7 +16152,7 @@ async function savePaymentConfig() {
     let committedContext=null;
     btnLoad(btn,true);
     try {
-      const d=await api('POST','/auth/signup',{name,email,password:pass,role},{signal:authAttempt.signal});
+      const d=await api('POST','/auth/signup',Object.assign({name,email,password:pass,role},role==='client'?window.obClientSignupExpertContext():{}),{signal:authAttempt.signal});
       if(!window.obAuthAttemptCurrent(authAttempt))return;
       committedContext=Auth.save(d.token,d.user,authAttempt);
       if(!committedContext)return;
@@ -16977,7 +16970,7 @@ async function savePaymentConfig() {
     try {
       let d;
       if(isLogin){
-        d=await api('POST','/auth/login',{email,password:pass},{signal:authAttempt.signal});
+        d=await api('POST','/auth/login',Object.assign({email,password:pass},window.obClientLoginContext()),{signal:authAttempt.signal});
       } else {
         try{
           d=await api('POST','/auth/signup',Object.assign({name,email,password:pass,role:'client'}, window.obClientSignupExpertContext ? window.obClientSignupExpertContext() : {}),{signal:authAttempt.signal});
@@ -16985,7 +16978,7 @@ async function savePaymentConfig() {
         } catch(signupErr){
           if(!window.obAuthAttemptCurrent(authAttempt))return;
           var msg = String(signupErr && signupErr.message || '').toLowerCase();
-          if(signupErr.status === 409 && (msg.indexOf('exist') >= 0 || msg.indexOf('already') >= 0)) d=await api('POST','/auth/login',{email,password:pass},{signal:authAttempt.signal});
+          if(signupErr.status === 409 && (msg.indexOf('exist') >= 0 || msg.indexOf('already') >= 0)) d=await api('POST','/auth/login',Object.assign({email,password:pass},window.obClientLoginContext()),{signal:authAttempt.signal});
           else throw signupErr;
         }
       }
@@ -17050,16 +17043,7 @@ async function savePaymentConfig() {
     const authAttempt=window.obBeginAuthAttempt('client-inline-login',{email});
     let committedContext=null;
     try {
-      let d;
-      try{
-        d=await api('POST','/auth/login',{email,password:pass},{signal:authAttempt.signal});
-      } catch{
-        if(!window.obAuthAttemptCurrent(authAttempt))return;
-        const passwordError=window.OBPasswordPolicy.error(pass);
-        if(passwordError)throw new Error(passwordError);
-        d=await api('POST','/auth/signup',Object.assign({name:email.split('@')[0],email,password:pass,role:'client'}, window.obClientSignupExpertContext ? window.obClientSignupExpertContext() : {}),{signal:authAttempt.signal});
-          if(window.obAuthAttemptCurrent(authAttempt) && d.token && window.OBExpertTracking)window.OBExpertTracking.event('sign_up');
-      }
+      const d=await api('POST','/auth/login',Object.assign({email,password:pass},window.obClientLoginContext()),{signal:authAttempt.signal});
       if(!window.obAuthAttemptCurrent(authAttempt))return;
       committedContext=Auth.save(d.token,d.user,authAttempt);
       if(!committedContext)return;
@@ -17111,13 +17095,16 @@ async function savePaymentConfig() {
         }
         if(window.obPublicLoaderCanFetchProfile && !window.obPublicLoaderCanFetchProfile(slug)) return null;
       }
+      window.OB_CLIENT_CONTEXT?.beginWebsite?.(slug);
       const d=await api('GET',`/experts/${slug}`);
       const e=d.expert;
       if(!e){
         var epHome=document.getElementById('ep-home'); if(epHome){ epHome.innerHTML='<div style="padding:48px 24px;text-align:center;color:rgba(246,241,233,.7);"><div style="font-size:20px;margin-bottom:12px;">Expert not found</div><p style="font-size:14px;">No expert is available at this URL. Check the link or return to the home page.</p></div>'; }
         return;
       }
-      window._currentExpertId=e.id;
+      if((e.slug && e.slug!==slug) || (window._browseExpert && window._browseExpert!==slug))return null;
+      window.OB_CLIENT_CONTEXT?.bindExpert?.(e.user_id || e.id,e.slug||slug);
+      window._currentExpertId=e.user_id || e.id;
       window._currentExpert=e;
 
       // Name, title, bio (include hero name)
@@ -20066,6 +20053,7 @@ function obPublicExpertPayloadAccepted(expert, requestedSlug) {
 }
 function obBeginPublicExpertRender(expert, requestedSlug) {
   if(!obPublicExpertPayloadAccepted(expert, requestedSlug)) return null;
+  window.OB_CLIENT_CONTEXT?.bindExpert?.(expert.user_id || expert.id, obPublicPayloadExpertSlug(expert, requestedSlug));
   var identity = obPublicRenderIdentity();
   var operation = {
     generation:++obPublicRenderLifecycle.generation,
@@ -20185,6 +20173,7 @@ window.loadExpertWebsite = function(slug) {
     if(typeof window._markRouteReady === 'function') window._markRouteReady();
     return;
   }
+  window.OB_CLIENT_CONTEXT?.beginWebsite?.(slug);
   if(typeof window.obBeginPublicMarketplaceLoad === 'function') window.obBeginPublicMarketplaceLoad(slug);
   window._browseExpert = slug;
 
@@ -23341,12 +23330,12 @@ function bflReadExistingAuth() {
   var context=window.OB_CLIENT_CONTEXT&&window.OB_CLIENT_CONTEXT.capture('book-later-auth');
   if(!context||context.token!==tok)return Promise.reject(new Error('account_changed'));
   var _cu = typeof _clientUser !== 'undefined' ? _clientUser : null;
-  if (_cu) return Promise.resolve({ token: tok, name: _cu.name || '', email: _cu.email || '', user: _cu, context:context });
+  if (_cu && window.OB_CLIENT_CONTEXT.clientMatches(tok,_cu)) return Promise.resolve({ token: tok, name: _cu.name || '', email: _cu.email || '', user: _cu, context:context });
   return fetch(_BFL_BASE + '/api/auth/me', { headers: { 'Authorization': 'Bearer ' + tok } })
     .then(function(r){ return r.json(); })
     .then(function(d){
       if(!window.OB_CLIENT_CONTEXT.isCurrent(context))throw new Error('account_changed');
-      if (!d.user) throw new Error('account_required');
+      if (!d.user || !window.OB_CLIENT_CONTEXT.clientMatches(tok,d.user)) throw new Error('account_required');
       bflApplyAuthState({ token: tok, user: d.user });
       return { token: tok, name: d.user.name || '', email: d.user.email || '', user: d.user, context:context };
     });
@@ -23378,7 +23367,7 @@ function bflAuthenticateAccount(attempt) {
   }
   var le = document.getElementById('bfl-login-email'), lp = document.getElementById('bfl-login-pass');
   if (!le || !le.value.trim() || !lp || !lp.value) throw new Error('Enter your email and password.');
-  return fetch(_BFL_BASE + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: le.value.trim(), password: lp.value }),signal:attempt.signal })
+  return fetch(_BFL_BASE + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ email: le.value.trim(), password: lp.value },window.obClientLoginContext())),signal:attempt.signal })
     .then(function(r) { return r.json().catch(function(){return {};}).then(function(d){return{ok:r.ok,data:d};}); })
     .then(function(result) {
       if(!window.obAuthAttemptCurrent(attempt))throw new Error('account_changed');
@@ -24447,7 +24436,7 @@ function checkClientAuth() {
     .then(function(result) {
       if(!window.OB_CLIENT_CONTEXT.isCurrent(context,{exactCredential:true}))return;
       var d=result.data||{};
-      if (d.user && d.user.role === 'client') {
+      if (result.ok && d.user && window.OB_CLIENT_CONTEXT.clientMatches(tok,d.user)) {
         _clientUser = d.user;
         _bflClientToken = tok;
         if (loginBtn) loginBtn.style.display = 'none';
@@ -24458,7 +24447,7 @@ function checkClientAuth() {
         if (nameEl) nameEl.textContent = d.user.name || 'Account';
         if (initEl) initEl.textContent = (d.user.name || '?').charAt(0).toUpperCase();
         if (emailEl) emailEl.textContent = d.user.email || '';
-      } else if(result.status===401||result.status===403) {
+      } else if(result.status===401||result.status===403||(result.ok && d.user)) {
         clearClientToken();
         if (loginBtn) loginBtn.style.display = 'block';
         if (userArea) userArea.style.display = 'none';
@@ -24530,6 +24519,9 @@ function showClientLoginModal(options) {
   if (!checkoutPrompt && packages) packages.cancelCheckoutIntent();
   var m = document.getElementById('client-login-modal');
   if (m) m.style.display = 'flex';
+  var account=document.getElementById('clm-account-owner');
+  var owner=options&&options.expertName || (!window.obIsGroupRoute() && window._currentExpert && window._currentExpert.name) || 'this expert';
+  if(account)account.textContent='Use your client account with '+owner+'. Each expert has a separate sign-in.';
   clmSwitchTab('login');
   var prompt = document.getElementById('clm-checkout-context');
   if (prompt) { prompt.textContent = checkoutPrompt; prompt.hidden = !checkoutPrompt; }
@@ -24582,7 +24574,7 @@ async function clientLoginFromModal() {
   var navigating = false;
   clmAuthProgress(authAttempt, 'Signing in…');
   try{
-    var response=await fetch(_BASE + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email, password: pass }),signal:authAttempt.signal });
+    var response=await fetch(_BASE + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ email: email, password: pass },window.obClientLoginContext())),signal:authAttempt.signal });
     var d=await response.json().catch(function(){return {};});
     if(!window.obAuthAttemptCurrent(authAttempt))return null;
     if(!response.ok||!d.token)throw new Error(d.error||'Login failed.');
@@ -24936,7 +24928,7 @@ function loadClientCredit() {
     <button type="button" onclick="closeClientLoginModal()" aria-label="Close sign in" style="position:absolute;right:10px;top:8px;background:none;border:0;padding:8px;font-size:22px;cursor:pointer;">×</button>
     <div style="text-align:center;margin-bottom:20px;">
       <div style="font-family:var(--font-head);font-size:22px;font-weight:700;color:var(--brown);">Welcome Back</div>
-	      <div style="font-size:13px;color:var(--gray-400);margin-top:4px;">Log in to manage your bookings, sessions, and readings.</div>
+	      <div id="clm-account-owner" style="font-size:13px;color:var(--gray-400);line-height:1.5;margin-top:4px;">Use your client account with this expert.</div>
     </div>
     <p id="clm-checkout-context" hidden style="font-size:13px;line-height:1.5;padding:12px;border:1px solid var(--gray-200);border-radius:10px;margin:0 0 16px;"></p>
     <!-- Toggle -->
@@ -36426,6 +36418,7 @@ window._handleRTCMessage=function(d){
       if(typeof window.obApplyPublicExpertPayload !== 'function') return false;
       return !!window.obApplyPublicExpertPayload(currentExpert,currentSlug,{});
     }
+    window.OB_CLIENT_CONTEXT?.bindExpert?.(currentExpert.user_id || currentExpert.id,currentSlug);
     if(typeof window.obSyncPublicPageMetadata === 'function') window.obSyncPublicPageMetadata();
     else if(typeof window.obApplyExpertSeoAndAnalytics === 'function') window.obApplyExpertSeoAndAnalytics(currentExpert);
     if(typeof window._markRouteReady === 'function') window._markRouteReady('public');
@@ -36444,6 +36437,7 @@ window._handleRTCMessage=function(d){
   function applyExpertRoute(route, explicitNavigation){
     if(!explicitNavigation && window.obClientSurfaceOwnsRoute && window.obClientSurfaceOwnsRoute()) return;
     if(route.slug){
+      window.OB_CLIENT_CONTEXT?.beginWebsite?.(route.slug);
       window._browseExpert = route.slug;
       window._currentExpertSlug = route.slug;
     }
@@ -36643,6 +36637,8 @@ window._handleRTCMessage=function(d){
     var route = parseRoute();
     if(!route) return;
     if(route.type !== 'group' && typeof window.obGroupLeavePublicRoute === 'function') window.obGroupLeavePublicRoute();
+    if(event && (event.type==='popstate'||event.obExplicitNavigation) && route.type!=='group' && route.type!=='expert')
+      window.OB_CLIENT_CONTEXT?.bindExpert?.('','');
     var generation=++routeApplicationGeneration;
     if((route.type !== 'marketing' || route.page !== 'signup') && typeof window.obLeaveSignupRoute === 'function') window.obLeaveSignupRoute();
     if(route.type === 'legal'){
@@ -40224,7 +40220,6 @@ window._handleRTCMessage=function(d){
           if(typeof window.obAuthorizeSessionHold !== 'function') throw new Error('Session authorization is not ready. Please refresh and try again.');
           await window.obAuthorizeSessionHold({sessionPaymentSetupId:setupId,stripe:stripe,token:operation.token,expertId:operation.expertId,marketplaceExpertId:operation.marketplaceExpertId,channel:operation.channel,readerQuote:operation.readerQuote,disclosedPolicy:operation.disclosedAuthorizationPolicy});
           if(!walletOperationIsCurrent(operation,mountContext))return;
-          if(operation.saveForFuture)localStorage.setItem('ob_hpm','1');
           if(typeof window.obCompleteSessionAuthorizationUi === 'function') window.obCompleteSessionAuthorizationUi();
         } catch(err) {
           if(!walletOperationIsCurrent(operation,mountContext))return;
@@ -40355,7 +40350,7 @@ window._handleRTCMessage=function(d){
     try{
       var r = await fetch(apiBase() + '/api/auth/google/client', {
         method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({credential:response && response.credential}),signal:attempt.signal
+        body:JSON.stringify(Object.assign({credential:response && response.credential},window.obClientLoginContext())),signal:attempt.signal
       });
       var d = await r.json().catch(function(){ return {}; });
       if(!window.obAuthAttemptCurrent(attempt))return null;
@@ -40448,7 +40443,7 @@ window._handleRTCMessage=function(d){
     var r = await fetch(apiBase() + '/api/auth/apple/client', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({id_token:idToken, name:appleNameFromPayload(result)}),signal:attempt.signal
+      body:JSON.stringify(Object.assign({id_token:idToken, name:appleNameFromPayload(result)},window.obClientLoginContext())),signal:attempt.signal
     });
     var d = await r.json().catch(function(){ return {}; });
     if(!window.obAuthAttemptCurrent(attempt))return null;
@@ -61412,6 +61407,9 @@ button[data-ob-book-later="1"],button[onclick*="openBookLaterModal"]{
           var error = new Error(d.error || ('HTTP ' + r.status));
           error.status = r.status;
           error.code = d.code || '';
+          if(error.code==='group_invitation_required' && d.expert_id){
+            error.invitationOwner={id:d.expert_id,slug:d.expert_slug};
+          }
           if(r.status===429) error.retryAt=window.OB_HTTP_RETRY.retryAt(r.headers && r.headers.get('Retry-After'));
           throw error;
         }
@@ -63499,7 +63497,7 @@ button[data-ob-book-later="1"],button[onclick*="openBookLaterModal"]{
     try { sessionStorage.setItem('ob_next', groupNextPath(roomId)); } catch(e) {}
     if(typeof window.showClientLoginModal === 'function'){
       try {
-        window.showClientLoginModal();
+        window.showClientLoginModal({expertName:state.publicRoom?.expert?.name});
         if(typeof window.clmSwitchTab === 'function') window.clmSwitchTab(tab || 'login');
         if(groupAuthModalVisible()){
           refreshGroupAfterAuth(roomId);
@@ -63608,6 +63606,9 @@ button[data-ob-book-later="1"],button[onclick*="openBookLaterModal"]{
     if(!match) return false;
     var roomId;
     try{roomId=decodeURIComponent(match[1]);}catch(e){roomId='invalid';}
+    var previous = token();
+    window.OB_CLIENT_CONTEXT?.beginRoom?.(roomId);
+    if(previous!==token())return true; // the identity change starts a clean load
     var context = capturePublicContext();
     var sequence = ++publicLoadSequence;
     function current(){ return sequence === publicLoadSequence && publicContextCurrent(context); }
@@ -63617,11 +63618,25 @@ button[data-ob-book-later="1"],button[onclick*="openBookLaterModal"]{
       return api('/public/rooms/' + encodeURIComponent(roomId));
     }).then(function(d){
       if(!current() || !d) return;
-      state.publicRoom = d.room;
       if(maybeRedirectToGroupUrl(d.room)) return;
+      window.OB_CLIENT_CONTEXT?.bindExpert?.(d.room.expert_id,d.room.expert_slug || d.room.expert?.slug,roomId);
+      if(!current())return; // restored an account, reload the room as that client
+      state.publicRoom = d.room;
       renderPublicRoom(d.room);
     }).catch(function(err){
       if(!current()) return;
+      if(err.invitationOwner){
+        window.OB_CLIENT_CONTEXT?.bindExpert?.(err.invitationOwner.id,err.invitationOwner.slug,roomId);
+        if(!current())return;
+        if(!token()){
+          var invitePage=renderPublicLoading();
+          invitePage.innerHTML='<div class="ob-group-public-inner"><section class="ob-group-band"><h1 class="ob-group-room-name">Join your private group</h1><p>Use the email that received the invitation to sign in or create an account with this expert.</p><div class="ob-group-actions"><button class="ob-group-btn">Sign In</button><button class="ob-group-btn secondary">Create account</button></div></section></div>';
+          var actions=invitePage.querySelectorAll('button');
+          actions[0].onclick=function(){window.obGroupGoLogin(roomId);};
+          actions[1].onclick=function(){window.obGroupGoSignup(roomId);};
+          return;
+        }
+      }
       var page = renderPublicLoading();
       page.innerHTML = '<div class="ob-group-public-inner"><section class="ob-group-band" role="alert"><h1 class="ob-group-room-name">Group session unavailable</h1><div class="ob-group-muted">' + esc(err.message) + '</div><div class="ob-group-actions" style="margin-top:16px"><button class="ob-group-btn" onclick="obGroupBootPublicRoute()">Try again</button><a class="ob-group-btn secondary" href="/">Back to website</a></div></section></div>';
     });
@@ -71459,7 +71474,7 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     var attempt = window.obBeginAuthAttempt('on-demand-public-' + (state.clientMode === 'login' ? 'login' : 'signup'));
     var promise;
     if(state.clientMode === 'login') {
-      promise = authApi('/api/auth/login', {email:email.trim(), password:pass}, attempt).then(function(d){
+      promise = authApi('/api/auth/login', Object.assign({email:email.trim(), password:pass},window.obClientLoginContext()), attempt).then(function(d){
         var context=saveAuth(d,null,attempt);if(!context)throw new Error('account_changed');return {attempt:attempt,context:context};
       });
     } else {
@@ -71772,7 +71787,7 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     if(btn) { btn.disabled = true; btn.textContent = 'Opening...'; }
     if(st) st.textContent = 'Signing in securely...';
     var attempt=window.obBeginAuthAttempt('on-demand-private-login',{requestId:String(id||'')});
-    authApi('/api/auth/login', {email:email.trim(), password:pass},attempt).then(function(d){
+    authApi('/api/auth/login', Object.assign({email:email.trim(), password:pass},window.obClientLoginContext()),attempt).then(function(d){
       var context=saveAuth(d,null,attempt);if(!context)throw new Error('account_changed');
       var owner={attempt:attempt,context:context};
       if(!onDemandOwnerCurrent(owner))return;
@@ -77887,7 +77902,6 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
       if(button) button.textContent='Verifying payment...';
       await createOrConfirmAuthorization(Object.assign({},selectedTarget,{sessionPaymentSetupId:sessionPaymentSetupId,stripe:stripe,token:tok,disclosedPolicy:disclosedPolicy,validatedPolicy:validatedPolicy}));
       assertClientContext(flowContext,false);
-      if(saveForFuture||savedPayment.useSaved)localStorage.setItem('ob_hpm','1');
       completeMainAuthorizationUi();
     })();
     mainFlowContext=flowContext;

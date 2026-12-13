@@ -159,7 +159,8 @@
       var data=await json('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',body:JSON.stringify({email:value,password:password}),signal:attempt.signal},'login');
       password='';assertCurrent(attempt);
       if(data.mfa_required){acceptedPassword(activeForm,true);data=await root.obCompleteAdminMfaLogin(data,attempt);assertCurrent(attempt);}
-      if(!data||!data.token||!data.user||!userId(data.user)||!['admin','expert','client'].includes(data.user.role))throw new Error('Login could not be completed.');
+      if(data?.user?.role==='client')throw new Error('Please sign in on your expert’s website. Readers can sign in at /workspaces.');
+      if(!data||!data.token||!data.user||!userId(data.user)||!['admin','expert'].includes(data.user.role))throw new Error('Login could not be completed.');
       acceptedPassword(activeForm,false);
       if(resume&&data.user.role!=='expert')throw new Error('Use the expert account you created to continue to checkout.');
       var next=savedDestination(data.user.role,resume);

@@ -79,9 +79,9 @@
   function describe(input) {
     var controls = input.controls || {}, recovery = input.recovery || {}, health = input.health || {}, warning = input.warning || '';
     var recovering = /^(reconnecting|recovering)$/.test(recovery.recovery);
-    var phase = input.terminal ? 'ended' : (warning === 'retry' || warning === 'unavailable' || recovery.recovery === 'failed') ? 'retry' :
+    var phase = input.terminal ? 'ended' : input.scheduled ? 'scheduled' : (warning === 'retry' || warning === 'unavailable' || recovery.recovery === 'failed') ? 'retry' :
       (warning === 'recovering' || recovering) ? 'recovering' : input.marketplace && warning === 'checking' ? 'checking' : health.playback_blocked && input.owned ? 'playback' : !input.owned || warning === 'waiting' || recovery.starting || !controls.ready || health.transport_connected !== true || (health.transport_recovered !== true && health.voice_connected !== true) ? 'connecting' : health.voice_connected !== true ? 'waiting' : 'connected';
-    var labels = {ended: 'Call ended', retry: 'Connection interrupted', recovering: 'Reconnecting…', checking: 'Checking connection…', connecting: 'Connecting…', waiting: 'Waiting for audio', playback: 'Tap to hear audio', connected: 'Connected'};
+    var labels = {scheduled: 'Ready for your appointment', ended: 'Call ended', retry: 'Connection interrupted', recovering: 'Reconnecting…', checking: 'Checking connection…', connecting: 'Connecting…', waiting: 'Waiting for audio', playback: 'Tap to hear audio', connected: 'Connected'};
     var activity = input.activity || {}, age = Number(input.now) - Number(activity.sampledAt);
     var measured = phase === 'connected' && activity.sid === controls.sid && activity.role === controls.role && activity.channel === 'voice' && activity.supported === true && activity.fresh === true &&
       age >= 0 && age <= 1800 && typeof activity.level === 'number' && Number.isFinite(activity.level);
@@ -90,7 +90,7 @@
     return {phase: phase, label: labels[phase], muted: controls.microphoneEnabled === false,
       canMute: !!(input.owned && controls.ready && !controls.busy && !input.terminal),
       level: remoteMuted ? 0 : level, measured: measured,
-      activityLabel: phase !== 'connected' ? 'Waiting for audio' : remoteMuted ? 'Other microphone muted' : input.marketplace && measured ? '' : measured ? (level > 0.015 ? 'Incoming audio' : 'Quiet') : 'Voice call',
+      activityLabel: phase === 'scheduled' ? '' : phase !== 'connected' ? 'Waiting for audio' : remoteMuted ? 'Other microphone muted' : input.marketplace && measured ? '' : measured ? (level > 0.015 ? 'Incoming audio' : 'Quiet') : 'Voice call',
       micLabel: input.owned && controls.microphoneEnabled === false ? 'Your microphone is muted' : ''};
   }
   function terminal(controls) {
@@ -116,11 +116,14 @@
     var expertOwner = root._obExpertRealtime;
     attribute(doc.getElementById('db-panel-live-session'), 'data-voice-focused', !!(valid && controls.role === 'expert' && expertOwner && text(expertOwner.focusedRoomId) === text(controls.sid)));
     nodes('[data-voice-role]').forEach(function (surface) {
-      var active = valid && surface.getAttribute('data-voice-role') === controls.role;
+      var surfaceRole=surface.getAttribute('data-voice-role');
+      var scheduled=root.OB_SCHEDULED_ENTRY&&root.OB_SCHEDULED_ENTRY.view(surfaceRole);
+      if(scheduled&&scheduled.channel!=='voice')scheduled=null;
+      var active = valid && surfaceRole === controls.role;
       var priorEnded = !valid && lastCall && surface.getAttribute('data-voice-role') === lastCall.role && terminal(lastCall);
-      var current = active ? state : describe({now: Date.now(), controls: {}, terminal: priorEnded});
-      if (active && controls.role === 'expert') {
-        var owner = root._obExpertRealtime, room = owner && owner.roomsById && owner.roomsById[text(controls.sid)], session = room && room.session || {};
+      var current = scheduled ? describe({now:Date.now(),controls:{},scheduled:true}) : active ? state : describe({now: Date.now(), controls: {}, terminal: priorEnded});
+      if (active && controls.role === 'expert' || scheduled && surfaceRole === 'expert') {
+        var owner = root._obExpertRealtime, room = owner && owner.roomsById && owner.roomsById[text(scheduled?scheduled.sid:controls.sid)], session = room && room.session || {};
         if(root.OB_MINI_CALL && root.obIsMiniSuiteRoute?.())session=root.OB_MINI_CALL.session(controls.sid)||{};
         var name = clean(session.client_name || session.client_display_name, 'Client');
         write(surface.querySelector('[data-voice-name]'), name);

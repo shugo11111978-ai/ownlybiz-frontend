@@ -8,6 +8,32 @@
   function owned(state){try{return active===state&&!state.disposed&&state.path===root.location.pathname&&root.OB_CLIENT_CONTEXT.isCurrent(state.owner,{exactCredential:true})&&state.options.isCurrent();}catch(_){return false;}}
   function current(state){return !state.retired&&owned(state);}
   function status(state,message,kind){if(!current(state))return;var target=node(state,'status');target.textContent=message||'';target.className='ob-commerce-status'+(kind?' is-'+kind:'');}
+  // Keep the original Elements mounted. This layer is local to its checkout,
+  // so Stripe can still present any required authentication above the sheet.
+  function progress(overlay,message){
+    if(!overlay)return null;
+    var panel=document.createElement('section');
+    panel.className='ob-payment-progress';
+    panel.setAttribute('role','status');
+    panel.setAttribute('aria-live','polite');
+    panel.innerHTML='<div><strong></strong><span>Please keep this page open.</span></div>';
+    var label=panel.querySelector('strong');
+    overlay.appendChild(panel);
+    label.textContent=message;
+    var sheet=overlay.firstElementChild;
+    if(sheet && sheet!==panel)sheet.inert=true;
+    return {update:function(copy){label.textContent=copy;},close:function(){
+      panel.remove();
+      if(sheet && !overlay.querySelector('.ob-payment-progress'))sheet.inert=false;
+    }};
+  }
+  function checking(state,message){
+    if(state.progress)state.progress.update(message);
+    else state.progress=progress(state.overlay,message);
+  }
+  function finishCheck(state){
+    if(state.progress){state.progress.close();state.progress=null;}
+  }
   function destroyElements(state){(state.elements||[]).forEach(function(element){try{element.destroy();}catch(_){try{element.unmount();}catch(__){}}});state.elements=[];state.actions=null;state.checkout=null;state.stripe=null;}
   function lockPayment(state){
     // Stripe can resolve confirm before the native wallet finishes presenting
@@ -16,15 +42,18 @@
     else{node(state,'payment').hidden=true;destroyElements(state);}
   }
   function notifyClose(state,reason){if(state.closeNotified)return;state.closeNotified=true;if(typeof state.options.onClose==='function')state.options.onClose(reason||'closed');}
-  function dispose(reason){var state=active;if(!state)return;state.disposed=true;active=null;destroyElements(state);if(state.owner.signal&&state.abortOwner)state.owner.signal.removeEventListener('abort',state.abortOwner);state.overlay.remove();state.data=null;if(!state.retired&&state.restoreFocus&&state.restoreFocus.isConnected)state.restoreFocus.focus();notifyClose(state,reason);}
+  function releaseUnderlay(state){
+    if(state.underlay){state.underlay.inert=false;state.underlay=null;}
+  }
+  function dispose(reason){var state=active;if(!state)return;state.disposed=true;active=null;finishCheck(state);destroyElements(state);if(state.owner.signal&&state.abortOwner)state.owner.signal.removeEventListener('abort',state.abortOwner);state.overlay.remove();releaseUnderlay(state);state.data=null;if(!state.retired&&state.restoreFocus&&state.restoreFocus.isConnected)state.restoreFocus.focus({preventScroll:true});notifyClose(state,reason);}
   function returnToSummary(state){
     if(!current(state)||!state.verified||state.options.returnOnVerified!==true)return;
     if(!state.walletConfirmation){dispose('verified');return;}
     // Return to the original summary without removing/hiding Stripe's iframe
     // while the native wallet is finishing. Ownership teardown still owns it.
-    state.retired=true;state.busy=false;state.verifying=false;
-    state.overlay.style.opacity='0';state.overlay.style.pointerEvents='none';state.overlay.inert=true;
-    if(state.restoreFocus&&state.restoreFocus.isConnected)state.restoreFocus.focus();
+    finishCheck(state);state.retired=true;state.busy=false;state.verifying=false;
+    state.overlay.style.opacity='0';state.overlay.style.pointerEvents='none';state.overlay.inert=true;releaseUnderlay(state);
+    if(state.restoreFocus&&state.restoreFocus.isConnected)state.restoreFocus.focus({preventScroll:true});
     state.overlay.setAttribute('aria-hidden','true');
     notifyClose(state,'verified');
   }
@@ -47,7 +76,7 @@
   async function reconcile(state){
     if(!current(state)||state.verifying)return;
     state.verifying=true;state.busy=true;node(state,'pay').disabled=true;node(state,'retry').hidden=true;
-    status(state,'Checking your payment securely…');
+    checking(state,'Checking your payment…');
     try{
       var result=await state.options.verify(state.data.checkout_session_id);
       if(!current(state))return;
@@ -56,16 +85,21 @@
       if(typeof state.options.onVerified==='function')state.options.onVerified(result);
       returnToSummary(state);
     }catch(error){if(current(state)){state.confirmed=true;status(state,error.message||'We could not confirm the payment yet. Check its status before paying again.','error');node(state,'retry').hidden=false;}}
-    finally{if(current(state)){state.busy=false;state.verifying=false;}}
+    finally{finishCheck(state);if(current(state)){
+      state.busy=false;state.verifying=false;
+      var resultNode=node(state,'status');
+      resultNode.scrollIntoView({block:'center'});
+    }}
   }
   async function confirm(state,event){
     if(!current(state)||state.busy||!state.actions||state.confirmed)return;
-    state.busy=true;node(state,'pay').disabled=true;status(state,'Confirming your payment…');
+    state.busy=true;node(state,'pay').disabled=true;status(state,'');
     var handedToStripe=false;
     try{
       total(state,state.actions.getSession());
       var options={redirect:'if_required'};if(event)options.expressCheckoutConfirmEvent=event;
       else if(!state.actions.getSession().email){var email=String(node(state,'email').value||'').trim();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)throw fail('Enter a valid email address for your payment.');options.email=email;}
+      checking(state,'Confirming your payment…');
       handedToStripe=true;state.walletConfirmation=!!event;
       await state.actions.confirm(options);
       if(!current(state))return;
@@ -82,7 +116,7 @@
         status(state,error.message||'Payment could not be started. Check your payment details.','error');
       }
     }}
-    finally{if(current(state)){state.busy=false;node(state,'pay').disabled=state.confirmed||!state.actions||!state.cardReady;}}
+    finally{finishCheck(state);if(current(state)){state.busy=false;node(state,'pay').disabled=state.confirmed||!state.actions||!state.cardReady;}}
   }
   async function initialize(state){
     try{
@@ -135,17 +169,19 @@
     if(themeSource){var theme=root.getComputedStyle(themeSource);['bg','surface','text','muted','border','action','action-text'].forEach(function(key){var value=theme.getPropertyValue('--ob-site-'+key).trim();if(value)overlay.style.setProperty('--commerce-'+(key==='border'?'line':key),value);});}
     document.body.appendChild(overlay);
     var state={id:++sequence,options:options,data:data,owner:owner,path:root.location.pathname,overlay:overlay,elements:[],busy:false,confirmed:false,disposed:false,restoreFocus:document.activeElement};active=state;
+    var reading=document.querySelector('#ob-od-public-modal.show');
+    if(reading&&!reading.inert){state.underlay=reading;reading.inert=true;}
     overlay.querySelector('h2').textContent=options.title||'Complete your payment';node(state,'summary').textContent=options.summary||'Review your total and choose how to pay.';
     root.OB_EXPERT_CHECKOUT.showSummary(node(state,'seller'), data.checkout_disclosure);
     node(state,'close').onclick=close;node(state,'done').onclick=close;node(state,'pay').onclick=function(){confirm(state);};node(state,'retry').onclick=function(){reconcile(state);};
     overlay.addEventListener('click',function(event){if(event.target===overlay)close();});
     overlay.addEventListener('keydown',function(event){if(event.key==='Escape'){event.preventDefault();close();}if(event.key==='Tab'){var items=Array.from(overlay.querySelectorAll('button:not([disabled]):not([hidden]),input:not([disabled]),a[href],iframe')).filter(function(el){return !el.closest('[hidden]');}),first=items[0],last=items[items.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}});
     state.abortOwner=function(){dispose('account_changed');};if(owner.signal)owner.signal.addEventListener('abort',state.abortOwner,{once:true});
-    node(state,'close').focus();state.ready=initialize(state);return state.ready;
+    node(state,'close').focus({preventScroll:true});state.ready=initialize(state);return state.ready;
   }
   function boot(){if(root.OB_CLIENT_CONTEXT&&root.OB_CLIENT_CONTEXT.register)root.OB_CLIENT_CONTEXT.register('commerce-checkout',{teardown:function(){dispose('account_changed');},credentialRotated:function(){dispose('account_changed');}});}
   root.addEventListener('popstate',function(){dispose('navigation');});root.addEventListener('pagehide',function(){dispose('navigation');});
   document.addEventListener('ownlybiz:expert-page-changed',function(){if(active&&!owned(active))dispose('navigation');});document.addEventListener('ownlybiz:expert-profile-rendered',function(){if(active&&!owned(active))dispose('navigation');});
-  root.OB_COMMERCE_CHECKOUT=Object.freeze({open:open,close:close});
+  root.OB_COMMERCE_CHECKOUT=Object.freeze({open:open,close:close,progress:progress});
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
 })(window);

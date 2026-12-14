@@ -573,7 +573,13 @@
     doc.querySelectorAll('.ob-conversation-screen,.ob-session-media-screen,.ob-media-compact').forEach(function (el) { if (el !== screen) { setClass(el, 'ob-conversation-screen', false); setClass(el, 'ob-session-media-screen', false); setClass(el, 'ob-media-compact', false); } });
     if (enabled) {
       var log = screen.querySelector('.ob-conversation-log'), logState = beforeAppend(log);
-      var vv = root.visualViewport, height = vv ? vv.height : root.innerHeight, top = vv ? vv.offsetTop : 0;
+      var vv = root.visualViewport;
+      // A full-size viewport has no room for an offset. Safari can report the
+      // old page pan for a frame (or longer) after closing a wallet or keyboard.
+      var height = vv && vv.height > 0 ? Math.min(vv.height, root.innerHeight) : root.innerHeight;
+      var top = vv ? Math.max(0, Math.min(vv.offsetTop, root.innerHeight - height)) : 0;
+      var content = node('phone-content');
+      if (content && content.scrollTop && /^(screen-B3|screen-VID)$/.test(screen.id)) content.scrollTop = 0;
       doc.documentElement.style.setProperty('--ob-visual-height', Math.round(height) + 'px'); doc.documentElement.style.setProperty('--ob-visual-top', Math.round(top) + 'px');
       if (mobile && savedPageY === null) savedPageY = root.scrollY;
       setClass(doc.documentElement, 'ob-session-viewport', true); setClass(doc.body, 'ob-session-viewport', true);

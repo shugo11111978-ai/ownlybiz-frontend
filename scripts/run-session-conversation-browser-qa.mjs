@@ -12,7 +12,7 @@ try{
  const blocked=[];await context.route('**/*',route=>{const target=new URL(route.request().url());if(target.origin===url.origin||['data:','blob:'].includes(target.protocol))route.continue();else{blocked.push(target.origin);route.abort();}});
  const page=await context.newPage();await page.goto(url.href);await page.waitForFunction(()=>!!window.__qaBrowserReport,{},{timeout:20000});
  const report=await page.evaluate(()=>window.__qaBrowserReport);
- const files=['index.html','assets/session-conversation.js','assets/session-conversation.css','scripts/session-conversation-browser-checks.js','scripts/serve-session-conversation-qa.mjs'];
+ const files=['index.html','assets/client-viewport.js','assets/session-conversation.js','assets/session-conversation.css','scripts/session-conversation-browser-checks.js','scripts/serve-session-conversation-qa.mjs'];
  report.sourceHashes=Object.fromEntries(files.map(file=>[file,createHash('sha256').update(readFileSync(new URL('../'+file,import.meta.url))).digest('hex')]));
  report.blockedExternalOrigins=[...new Set(blocked)];report.capturedAt=new Date().toISOString();
  const directory=process.env.OWNLYBIZ_CONVERSATION_QA_DIR;

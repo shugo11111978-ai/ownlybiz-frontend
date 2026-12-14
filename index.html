@@ -1844,7 +1844,7 @@ function obRenderExpertCheckoutSeller(id, visible, disclosure) {
       '<div class="ob-session-promo-body">' +
         '<p class="ob-credit-sub" style="margin:10px 0">Enter one code for the payment option you choose. Eligible discounts are shown before you continue.</p>' +
         '<div class="ob-session-promo-form">' +
-          '<input id="ob-session-promo-code" class="ob-credit-input" placeholder="WELCOME20" value="' + attr(code) + '">' +
+          '<input id="ob-session-promo-code" aria-label="Promotion code" autocorrect="off" spellcheck="false" class="ob-credit-input" placeholder="WELCOME20" value="' + attr(code) + '">' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
             '<button type="button" class="ob-credit-btn secondary" onclick="obSessionPromoApply()">Apply</button>' +
             ((state.sessionPromo || state.promo) ? '<button type="button" class="ob-credit-btn secondary" onclick="obSessionPromoClear()">Remove</button>' : '') +
@@ -43047,6 +43047,20 @@ body.ob-conversion-overlay-open :is(#booking-overlay,#bfl-overlay,#ob-od-public-
   #booking-overlay .ob-booking-selected-session{padding-bottom:12px!important;border-bottom:1px solid var(--gray-200)}
   #booking-overlay .ob-booking-selected-close{flex:0 0 40px;min-height:40px;font-size:22px!important;color:var(--brown)!important}
   #ob-od-public-modal .ob-od-sheet{padding:18px}
+  body.ob-conversion-overlay-open :is(#booking-overlay,#bfl-overlay,#ob-od-public-modal,.ob-commerce-overlay,#ob-credit-modal) :is(input,textarea,select){font-size:16px!important}
+  body.ob-sheet-keyboard :is(#booking-overlay,#bfl-overlay,#ob-od-public-modal,.ob-commerce-overlay,#ob-credit-modal:not(.ob-credit-inline)){
+    overflow:clip;box-shadow:0 0 0 100vmax rgba(37,24,16,.6);
+  }
+  body.ob-sheet-keyboard #booking-overlay>div:first-child{overflow:clip;max-height:100%!important;padding-bottom:0}
+  body.ob-sheet-keyboard #booking-overlay #bov-steps{display:none!important}
+  body.ob-sheet-keyboard #booking-overlay .ob-booking-selected-session{padding:6px 14px!important}
+  body.ob-sheet-keyboard #booking-overlay .ob-booking-body{scroll-padding-block:12px 32px}
+  #booking-overlay .ob-session-promo-form .ob-credit-btn{flex:1 1 auto;width:auto;min-height:44px;font-size:14px}
+  #booking-overlay #ob-session-promo-code{min-height:44px}
+}
+@media(min-width:360px) and (max-width:768px){
+  #booking-overlay .ob-session-promo-form:has(button:only-child){grid-template-columns:minmax(0,1fr) auto;gap:10px}
+  #booking-overlay .ob-session-promo-form button:only-child{min-width:76px}
 }
 @media(max-height:480px){
   #booking-overlay #bov-steps{display:none!important}
@@ -43058,19 +43072,33 @@ body.ob-conversion-overlay-open :is(#booking-overlay,#bfl-overlay,#ob-od-public-
   'use strict';
   if(window.__ownlybizConversionOverlayPrivacySync) return;
   window.__ownlybizConversionOverlayPrivacySync = true;
-  var page=null, doc=document.documentElement, vv=window.visualViewport;
+  var page=null, doc=document.documentElement;
   function visible(el){
     return el && el.getAttribute('aria-hidden')!=='true' && el.getClientRects().length>0;
   }
+  function revealField(){
+    var field=document.activeElement;
+    // For Stripe, focus belongs to the iframe. Never inspect its document.
+    if(!field || !field.matches('input,textarea,select,iframe,[contenteditable="true"]'))return;
+    var scroller=field.closest('.ob-booking-body,#bfl-overlay>div:first-child,.ob-od-sheet,.ob-commerce-sheet,#ob-credit-modal:not(.ob-credit-inline) .ob-credit-sheet');
+    if(!scroller || !visible(scroller))return;
+    var frame=scroller.getBoundingClientRect();
+    var group=field.closest('.ob-session-promo-form,.ob-credit-promo-form,.StripeElement') || field;
+    var box=group.getBoundingClientRect();
+    if(box.height>frame.height-44)box=field.getBoundingClientRect();
+    // Move only the sheet's body. scrollIntoView can pan the entire page.
+    var above=box.top-frame.top-12, below=box.bottom-frame.bottom+32;
+    if(above<0)scroller.scrollTop+=Math.floor(above);
+    else if(below>0)scroller.scrollTop+=Math.ceil(below);
+  }
   function fit(){
-    if(!page || !vv || vv.scale>1.01) return;
-    // Safari can retain an old visual offset while its keyboard is closing.
-    var h=Math.min(window.innerHeight,vv.height);
-    var y=Math.max(0,Math.min(vv.offsetTop,window.innerHeight-h));
-    if(h>0){
-      doc.style.setProperty('--ob-sheet-height',Math.round(h)+'px');
-      doc.style.setProperty('--ob-sheet-top',Math.round(y)+'px');
-    }
+    if(!page || !window.OBClientViewport)return;
+    var bounds=window.OBClientViewport.measure();
+    if(bounds.zoomed || bounds.height<=0)return;
+    doc.style.setProperty('--ob-sheet-height',bounds.height+'px');
+    doc.style.setProperty('--ob-sheet-top',bounds.top+'px');
+    document.body.classList.toggle('ob-sheet-keyboard',bounds.keyboard);
+    if(bounds.keyboard)revealField();
   }
   function sync(){
     if(!document.body) return;
@@ -43088,17 +43116,18 @@ body.ob-conversion-overlay-open :is(#booking-overlay,#bfl-overlay,#ob-od-public-
       fit();
     }else{
       var previous=page;page=null;
-      document.body.classList.remove('ob-conversion-overlay-open');
+      document.body.classList.remove('ob-conversion-overlay-open','ob-sheet-keyboard');
       doc.classList.remove('ob-sheet-open');
       ['origin','top','height'].forEach(function(name){doc.style.removeProperty('--ob-sheet-'+name);});
       var same=previous.view===document.querySelector('.view-panel.active') && previous.path===location.pathname;
       window.scrollTo({left:0,top:same?previous.y:0,behavior:'instant'});
     }
   }
-  if(vv){vv.addEventListener('resize',fit,{passive:true});vv.addEventListener('scroll',fit,{passive:true});}
-  window.addEventListener('resize',fit,{passive:true});
-  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sync);
-  else sync();
+  document.addEventListener('DOMContentLoaded',function(){
+    window.OBClientViewport.watch(fit);
+    sync();
+    fit();
+  },{once:true});
   document.addEventListener('click', function(){ setTimeout(sync, 0); }, true);
   document.addEventListener('keydown', function(){ setTimeout(sync, 0); }, true);
   try {
@@ -80782,6 +80811,7 @@ window.obRenderPackageExpertSession=function(session){
 </script>
 <script src="/assets/ownlybiz-session-receipt.js" defer></script>
 <link rel="stylesheet" href="/assets/session-conversation.css">
+<script src="/assets/client-viewport.js" defer></script>
 <script src="/assets/session-conversation.js" defer></script>
 <link rel="stylesheet" href="/assets/one-to-one-video.css">
 <link rel="stylesheet" href="/assets/session-appearance.css">

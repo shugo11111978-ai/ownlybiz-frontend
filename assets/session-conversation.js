@@ -104,8 +104,6 @@
     if (!input || input._obConversationBound) return;
     input._obConversationBound = true; var bar = composerBar(input); bar.classList.add('ob-conversation-composer');
     input.addEventListener('input', function () { autoSize(input); });
-    input.addEventListener('focus', scheduleViewport);
-    input.addEventListener('blur', scheduleViewport);
     // Existing text handlers remain authoritative. Stop IME/Shift+Enter before their legacy document listeners.
     input.addEventListener('keydown', function (event) { if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229 || event.shiftKey)) event.stopImmediatePropagation(); }, true);
     var send = bar.querySelector('.chat-send,#expert-chat-send');
@@ -573,17 +571,17 @@
     doc.querySelectorAll('.ob-conversation-screen,.ob-session-media-screen,.ob-media-compact').forEach(function (el) { if (el !== screen) { setClass(el, 'ob-conversation-screen', false); setClass(el, 'ob-session-media-screen', false); setClass(el, 'ob-media-compact', false); } });
     if (enabled) {
       var log = screen.querySelector('.ob-conversation-log'), logState = beforeAppend(log);
-      var vv = root.visualViewport;
-      // A full-size viewport has no room for an offset. Safari can report the
-      // old page pan for a frame (or longer) after closing a wallet or keyboard.
-      var height = vv && vv.height > 0 ? Math.min(vv.height, root.innerHeight) : root.innerHeight;
-      var top = vv ? Math.max(0, Math.min(vv.offsetTop, root.innerHeight - height)) : 0;
-      var content = node('phone-content');
-      if (content && content.scrollTop && /^(screen-B3|screen-VID)$/.test(screen.id)) content.scrollTop = 0;
-      doc.documentElement.style.setProperty('--ob-visual-height', Math.round(height) + 'px'); doc.documentElement.style.setProperty('--ob-visual-top', Math.round(top) + 'px');
+      var bounds = root.OBClientViewport.measure();
+      if (bounds.zoomed && doc.body.classList.contains('ob-session-viewport')) return;
+      var height = bounds.zoomed ? doc.documentElement.clientHeight : bounds.height, content = node('phone-content');
+      // Only the message log should scroll, even if focus panned a legacy
+      // overflow:hidden ancestor before the keyboard finished opening.
+      if (content && content.scrollTop) content.scrollTop = 0;
+      doc.documentElement.style.setProperty('--ob-visual-height', height + 'px');
+      doc.documentElement.style.setProperty('--ob-visual-top', (bounds.zoomed ? 0 : bounds.top) + 'px');
       if (mobile && savedPageY === null) savedPageY = root.scrollY;
       setClass(doc.documentElement, 'ob-session-viewport', true); setClass(doc.body, 'ob-session-viewport', true);
-      setClass(doc.body, 'ob-session-keyboard', !!(doc.activeElement && /^(TEXTAREA|INPUT)$/.test(doc.activeElement.tagName) && root.innerHeight - height > 100));
+      setClass(doc.body, 'ob-session-keyboard', !!(doc.activeElement && /^(TEXTAREA|INPUT)$/.test(doc.activeElement.tagName) && bounds.keyboard));
       setClass(screen, 'ob-conversation-screen', /screen-A[34]/.test(screen.id) && text((active(context) || {}).session && active(context).session.channel || 'chat') === 'chat');
       setClass(screen, 'ob-session-media-screen', /^(screen-B3|screen-VID)$/.test(screen.id));
       setClass(screen, 'ob-media-compact', /^(screen-B3|screen-VID)$/.test(screen.id)&&height<600);
@@ -605,9 +603,8 @@
     });
     mediaView(node('screen-B3')); mediaView(node('screen-VID')); mediaView(node('expert-rtc-area'), true);
     if (root.OB_CLIENT_CONTEXT) root.OB_CLIENT_CONTEXT.register('session-conversation-files', {teardown: reset, credentialRotated: reset});
-    root.addEventListener('resize', scheduleViewport, {passive: true}); root.addEventListener('orientationchange', scheduleViewport, {passive: true});
+    root.OBClientViewport.watch(function () { if (!frame) viewport(); });
     doc.addEventListener('fullscreenchange', photoFullscreenChanged);
-    if (root.visualViewport) { root.visualViewport.addEventListener('resize', scheduleViewport, {passive: true}); root.visualViewport.addEventListener('scroll', scheduleViewport, {passive: true}); }
     doc.addEventListener('click',function(e){var target=e.target&&e.target.closest&&e.target.closest('[data-ob-session-files]');if(target){e.preventDefault();e.stopPropagation();openHistory(target.getAttribute('data-ob-session-files'));}},true);
     root.addEventListener('ob:session-attachment', function (message) { event(message.detail); }); root.addEventListener('focus', sync); doc.addEventListener('visibilitychange', function () { if (!doc.hidden) sync(); });
     if (root.MutationObserver) { observer = new MutationObserver(function () { scheduleViewport(); }); ['view-5', 'db-panel-live-session'].forEach(function (id) { var target = node(id); if (target) observer.observe(target, {attributes: true, attributeFilter: ['class'], subtree: true}); }); }

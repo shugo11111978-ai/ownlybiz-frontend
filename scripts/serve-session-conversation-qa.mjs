@@ -8,7 +8,7 @@ const cut=(a,b)=>{const start=source.indexOf(a),end=source.indexOf(b,start+a.len
 const chat=cut('          <div class="phone-screen" id="screen-A4">','          <!-- ═══════════════════════════════════════\n               WALLET / ADD FUNDS').replace('id="screen-A4"','id="screen-A4" data-qa-channel="chat"').replace('class="phone-screen" id="screen-A4"','class="phone-screen ob-session-chat-mode" id="screen-A4"');
 const free=cut('          <div class="phone-screen active" id="screen-A3">','          <!-- ═══════════════════════════════════════\n               PAID SESSION SCREEN');
 const voice=cut('          <div class="phone-screen" id="screen-B3">','          <!-- ===== FLOW C SCREENS ===== -->');
-const video=cut('          <div class="phone-screen" id="screen-VID">','          <!-- A2: Quick Signup');
+const video=cut('          <div class="phone-screen ob-private-call" id="screen-VID"','          <!-- A2: Quick Signup');
 const expert=cut('      <!-- ========== LIVE SESSION PANEL (Expert side) ========== -->','      <!-- ========== OVERVIEW PANEL ========== -->');
 const miniRender=cut('  function renderMiniSuite(){','  function loadMiniSuite(tab){');
 const miniMediaHelpers=cut('  function miniRtcSurface(){','  function releaseMiniRtcSurface(stopMedia){');
@@ -31,13 +31,13 @@ window.qa={miniChannel(channel){miniSuiteState.openSession.channel=channel;miniS
 for(let n=0;n<14;n++)['_paid','_expert','_free'].forEach(type=>{let id=type==='_paid'?'paid-chat-messages':type==='_expert'?'expert-chat-messages':'free-chat-messages';_obAppendMsg(id,n%2?'I would love clarity on what this change means for me.':'Let’s explore the part of this change that feels most meaningful to you.',n%2===1,Date.now()/1000-180+n*10)});
 const params=new URLSearchParams(location.search);if(params.get('keyboard')==='1')fakeHeight=400;if(params.get('role')==='expert'){role='expert';document.body.dataset.qaRole=role}document.querySelectorAll('.phone-screen').forEach(n=>n.classList.toggle('active',n.id==='screen-'+(params.get('screen')||'A4')));
 window.addEventListener('error',e=>{(window.__qaErrors=window.__qaErrors||[]).push(e.message)});
-</script><script src="/assets/session-conversation.js" defer></script><script src="/__qa/checks.js" defer></script></body></html>`;}
+</script><script src="/assets/client-viewport.js" defer></script><script src="/assets/session-conversation.js" defer></script><script src="/__qa/checks.js" defer></script></body></html>`;}
 if(process.argv.includes('--check')){for(const match of html().matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))if(match[1].trim())new vm.Script(match[1]);console.log('fixture script syntax: PASS');process.exit(0);}
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost');const path=url.pathname;
  res.setHeader('Cache-Control','no-store');
  if(path==='/'){res.setHeader('Content-Type','text/html');res.end(html());return;}
- if(/^\/assets\/session-conversation\.(js|css)$/.test(path)){res.setHeader('Content-Type',path.endsWith('.css')?'text/css':'application/javascript');res.end(readFileSync(new URL(path.slice(1),root)));return;}
+ if(path==='/assets/client-viewport.js'||/^\/assets\/session-conversation\.(js|css)$/.test(path)){res.setHeader('Content-Type',path.endsWith('.css')?'text/css':'application/javascript');res.end(readFileSync(new URL(path.slice(1),root)));return;}
  if(path==='/__qa/checks.js'){res.setHeader('Content-Type','application/javascript');res.end(readFileSync(new URL('scripts/session-conversation-browser-checks.js',root)));return;}
  if(path==='/__qa/report'){if(req.method==='POST'){let data='';for await(const chunk of req)data+=chunk;browserReport=JSON.parse(data);console.log(JSON.stringify({browserChecks:browserReport.status,count:browserReport.checks.length}));}res.setHeader('Content-Type','application/json');res.end(JSON.stringify(browserReport));return;}
  if(path==='/__qa/status'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({requests,files:files.map(({blob,...f})=>f),enabled,revision}));return;}

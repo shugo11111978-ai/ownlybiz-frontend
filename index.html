@@ -31,15 +31,15 @@
 <script src="/assets/media-observation.js?v=media-reliability-20261028-r3"></script>
 <script src="/assets/call-mute-intent.js"></script>
 <script src="/assets/expert-call-alerts.js?v=20261210"></script>
-<script src="/assets/call-experience.js?v=expert-call-alerts-20261210"></script>
+<script src="/assets/call-experience.js?v=call-labels-20261215"></script>
 <link rel="stylesheet" href="/assets/marketing-demo.css">
 <script src="/assets/marketing-demo.js" defer></script>
 <link rel="stylesheet" href="/assets/call-experience.css?v=session-focus-recovery-20261029-r1">
-<link rel="stylesheet" href="/assets/scheduled-session-entry.css">
+<link rel="stylesheet" href="/assets/scheduled-session-entry.css?v=call-labels-20261215">
 <script src="/assets/scheduled-session-entry.js"></script>
-<script src="/assets/voice-session-presentation.js?v=expert-voice-20261215"></script>
+<script src="/assets/voice-session-presentation.js?v=call-labels-20261215"></script>
 <script src="/assets/session-appearance.js"></script>
-<link rel="stylesheet" href="/assets/voice-session-presentation.css">
+<link rel="stylesheet" href="/assets/voice-session-presentation.css?v=call-labels-20261215">
 <script src="/assets/auth-security.js"></script>
 <script src="/assets/password-policy.js"></script>
 <script src="/assets/password-recovery.js"></script>
@@ -6884,7 +6884,6 @@ if (!window.toast) {
                 <h3 class="ob-voice-name" data-voice-name>Client</h3>
                 <p class="ob-voice-connection" data-voice-connection role="status" aria-live="polite">Connecting…</p>
                 <div class="ob-voice-meter" data-voice-meter aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-                <p class="ob-voice-audio-caption" data-voice-activity-label>Waiting for audio</p>
                 <p class="ob-voice-mic-status" data-voice-mic-status></p>
                 <button type="button" class="ob-voice-button" data-voice-playback hidden>Resume audio</button>
               </div>
@@ -9816,7 +9815,6 @@ if (!window.toast) {
                 <h3 class="ob-voice-name" data-voice-name>Expert</h3>
                 <p class="ob-voice-connection" data-voice-connection role="status" aria-live="polite">Connecting…</p>
                 <div class="ob-voice-meter" data-voice-meter aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-                <p class="ob-voice-audio-caption" data-voice-activity-label>Waiting for audio</p>
                 <p class="ob-voice-mic-status" data-voice-mic-status></p>
                 <button type="button" class="ob-voice-button" data-voice-playback hidden>Resume audio</button>
                 <div class="ob-voice-time" id="voice-timer-a3">0:00</div>
@@ -9900,7 +9898,6 @@ if (!window.toast) {
                 <h3 class="ob-voice-name" data-voice-name>Expert</h3>
                 <p class="ob-voice-connection" data-voice-connection role="status" aria-live="polite">Connecting…</p>
                 <div class="ob-voice-meter" data-voice-meter aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-                <p class="ob-voice-audio-caption" data-voice-activity-label>Waiting for audio</p>
                 <p class="ob-voice-mic-status" data-voice-mic-status></p>
                 <button type="button" class="ob-voice-button" data-voice-playback hidden>Resume audio</button>
                 <span id="a4-voice-status" hidden>Voice call</span>
@@ -10218,7 +10215,6 @@ if (!window.toast) {
                 <h3 class="ob-voice-name" data-voice-name>Expert</h3>
                 <p class="ob-voice-connection" data-voice-connection role="status" aria-live="polite">Connecting…</p>
                 <div class="ob-voice-meter" data-voice-meter aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-                <p class="ob-voice-audio-caption" data-voice-activity-label>Waiting for audio</p>
                 <p class="ob-voice-mic-status" data-voice-mic-status></p>
                 <button type="button" class="ob-voice-button" data-voice-playback hidden>Resume audio</button>
                 <span id="b3-voice-status" hidden>Voice session</span>
@@ -26038,6 +26034,7 @@ window.OB_RTC = (function(){
     _clearConnectionTimers();
     _startQualityMonitor();
     try{_send({type:'rtc_connected',session_id:sid,channel:ch,billing_ready:true,stable:true,stable_ms:_directOptions?3500:RTC_BILLING_STABLE_MS});}catch(e){}
+    if(_directOptions&&_directOptions.mediaWatch)_directOptions.mediaWatch.ready();
     try{if(typeof window._obRtcConnected==='function')window._obRtcConnected(sid,ch,_role);}catch(e){}
   }
   function _sendLocalIceCandidates(){
@@ -26077,11 +26074,23 @@ window.OB_RTC = (function(){
   function _setupPC(startContext){
     pc=new RTCPeerConnection(_directOptions?Object.assign({},DEFAULT_ICE,{iceServers:_directOptions.iceServers}):ICE);
     var ownedPc=pc;
+    var watch=_directOptions&&_directOptions.mediaWatch;
     if(_audioObservation)_audioObservation.stop();
     if(window.OB_MEDIA_OBSERVATION)_audioObservation=window.OB_MEDIA_OBSERVATION.create({
       identity:{sid:sid,role:_role,channel:ch,transport:_directOptions?'peer':'legacy-peer',generation:_lifecycleEpoch},
       current:function(){return pc===ownedPc&&_startContextCurrent(startContext);},
       read:function(){return ownedPc.getStats();},muted:function(){return _remoteControlState?!_remoteControlState.microphone_enabled:null;},
+      resetObservations:function(){if(watch)watch.clearSamples();},
+      observeReports:function(reports){
+        if(!watch||pc!==ownedPc||!_startContextCurrent(startContext)||_directFallbackPending)return;
+        watch.observe(reports,{
+          connected:_hasStableTransport(),
+          failed:[pc.connectionState,pc.iceConnectionState].some(function(s){return s==='disconnected'||s==='failed';}),
+          microphone:!_remoteControlState||_remoteControlState.microphone_enabled,
+          camera:!_remoteControlState||_remoteControlState.camera_enabled,
+          grace:Date.now()<_remoteControlGraceUntil
+        });
+      },
       updated:function(){if(pc!==ownedPc||!_startContextCurrent(startContext))return;if(window.obReconcilePrivateMediaRecovery)window.obReconcilePrivateMediaRecovery(sid,ch,_role);} 
     });
     if(localStream) localStream.getTracks().forEach(function(t){pc.addTrack(t,localStream);});
@@ -26153,6 +26162,7 @@ window.OB_RTC = (function(){
     }
     pc.onconnectionstatechange=function(){
       if(startContext&&(!_startContextCurrent(startContext)||pc!==ownedPc))return;
+      if(watch&&['disconnected','failed'].includes(ownedPc.connectionState))watch.failed();
       _emitCallControls();
       _renderConnectionState('State',pc.connectionState);
       if(pc.connectionState==='connected')_maybeMarkRtcConnected('connectionstate');
@@ -26161,6 +26171,7 @@ window.OB_RTC = (function(){
     };
     pc.oniceconnectionstatechange=function(){
       if(startContext&&(!_startContextCurrent(startContext)||pc!==ownedPc))return;
+      if(watch&&['disconnected','failed'].includes(ownedPc.iceConnectionState))watch.failed();
       _renderConnectionState('ICE',pc.iceConnectionState);
       if(pc.iceConnectionState==='connected'||pc.iceConnectionState==='completed')_maybeMarkRtcConnected('iceconnectionstate');
       else if(pc.iceConnectionState==='disconnected'){if(_billingReadyTimer){clearTimeout(_billingReadyTimer);_billingReadyTimer=null;}_tryIceRestart('ice_disconnected');_scheduleConnectionIssue('rtc_ice_disconnected_timeout',RTC_TIMEOUTS.reconnectMs);}
@@ -28871,6 +28882,10 @@ window._handleRTCMessage=function(d){
     if(!(Number(sess.started_at)>0))return 0;
     return Math.max(0,Number(now)-Number(sess.started_at)-state.excluded_seconds);
   }
+  function mediaBillingClock(sess){
+    if(!sess||!sess.id||!sess.started_at||!['voice','video'].includes(sess.channel)||sess.status!=='active')return null;
+    return window.OB_RTC?.getMediaBilling?.(String(sess.id))||null;
+  }
   var automaticAiRetryRequests=Object.create(null);
   function automaticAiRecoveryKey(state){return [state.paused_at,state.through_sequence].join(':');}
   function renderAutomaticAiRecovery(sess,roleName){
@@ -28936,6 +28951,8 @@ window._handleRTCMessage=function(d){
   function updateClientTimerDisplays(elapsed, sess){
     sess = sess || window._obClientSessionSnapshot || {};
     elapsed=automaticAiBillableSeconds(sess,elapsed,Date.now()/1000);renderAutomaticAiRecovery(sess,'client');
+    var mediaClock=mediaBillingClock(sess);
+    if(mediaClock)elapsed=mediaClock.elapsed_secs;
     if(window.OB_SESSION_PACKAGE_PRESENTATION){
       var packageView=window.OB_SESSION_PACKAGE_PRESENTATION.build(sess);
       if(packageView){
@@ -28959,6 +28976,7 @@ window._handleRTCMessage=function(d){
     var rateLabel = free > 0 ? ('Free intro · ' + money(rate) + '/min after') : ('Billing · ' + money(rate) + '/min');
     if(ch === 'chat' && !(Number(sess.started_at) > 0)) rateLabel = 'Connecting · no session charge yet';
     if(automaticAiRecoveryState(sess)&&automaticAiRecoveryState(sess).billing_paused)rateLabel='Luna reply paused · waiting time is not charged';
+    if(mediaClock&&mediaClock.paused)rateLabel='Reconnecting… Billing paused';
     setText('a4-session-rate', rateLabel);
     renderClientChatReadiness(sess);
   }
@@ -28981,6 +28999,7 @@ window._handleRTCMessage=function(d){
   }
   window._clientTimerFn = function(startedAt){ startClientTimer(startedAt, window._obClientSessionSnapshot || {}); };
   window._obRtcConnected = function(sid, ch){
+    if(window.OB_RTC?.getMediaBilling?.(sid)?.paused)return;
     var mediaOwned=!!(sid&&window._obExpertRealtime&&String(window._obExpertRealtime.rtcSessionId||'')===String(sid));
     var focusedOwned=!sid||sid===window._obActiveSessId||sid===window._sid||sid===window._sessId;
     if(!focusedOwned&&!mediaOwned) return;
@@ -28993,6 +29012,7 @@ window._handleRTCMessage=function(d){
   };
   window.obReportPrivateMediaProgress = function(sid, ch, roleName){
     var rtc=window.OB_RTC;
+    if(rtc?.getMediaBilling?.(sid)?.paused)return false;
     if(!sid||!rtc||!rtc.isActive||!rtc.isActive()||String(rtc.getSid&&rtc.getSid()||'')!==String(sid)
       ||(rtc.getRole&&rtc.getRole()!==roleName)||recentlyTerminalSession(sid)||window._obSessionHasEnded)return false;
     var mediaOwned=!!(window._obExpertRealtime&&String(window._obExpertRealtime.rtcSessionId||'')===String(sid));
@@ -29069,6 +29089,8 @@ window._handleRTCMessage=function(d){
       var focused=window._obExpertRealtime&&window._obExpertRealtime.focusedRoomId;
       var room=focused&&window._obExpertRealtime.roomsById[focused];
       if(room&&room.session){elapsed=automaticAiBillableSeconds(room.session,elapsed,Date.now()/1000);renderAutomaticAiRecovery(room.session,'expert');}
+      var mediaClock=room&&mediaBillingClock(room.session);
+      if(mediaClock)elapsed=mediaClock.elapsed_secs;
       if(room&&typeof window.obRenderPackageExpertSession==='function'&&window.obRenderPackageExpertSession(room.session))return;
       var rate = num(window._expertSessRate, 3.5);
       var free = int(window._expertSessFreeMins, 0);
@@ -29093,6 +29115,7 @@ window._handleRTCMessage=function(d){
         ? (remaining > 0 ? 'Client is in free intro time' : ('Billing active after free intro' + (estimate.promoPercent > 0 ? ' with promotion' : '')))
         : ('Billing active' + (estimate.promoPercent > 0 ? ' with promotion' : ''));
       if(bs&&room&&automaticAiRecoveryState(room.session)&&automaticAiRecoveryState(room.session).billing_paused)bs.textContent='Luna reply paused · waiting time is not charged';
+      if(bs&&mediaClock&&mediaClock.paused)bs.textContent='Reconnecting… Billing paused';
       if(typeof window.obRenderExpertBillingTruth === 'function') window.obRenderExpertBillingTruth({elapsedSecs:elapsed,rate:rate,freeMins:free,cut:cut,promoPercent:window._expertSessPromoPercent,channel:window._expertSessChannel,paymentMode:window._obActiveSessionCreditMode});
     }
     tick();
@@ -31318,6 +31341,9 @@ window._handleRTCMessage=function(d){
       : (free > 0 ? 'Client is in free intro time' : 'Billing starts when client connects');
     var sec = sess.started_at ? Math.max(0, Math.floor(Date.now()/1000) - int(sess.started_at, Math.floor(Date.now()/1000))) : int(sess.duration_secs, 0);
     sec=automaticAiBillableSeconds(sess,sec,Date.now()/1000);renderAutomaticAiRecovery(sess,'expert');
+    var mediaClock=mediaBillingClock(sess);
+    if(mediaClock)sec=mediaClock.elapsed_secs;
+    if(bs&&mediaClock&&mediaClock.paused)bs.textContent='Reconnecting… Billing paused';
     if(bs&&automaticAiRecoveryState(sess)&&automaticAiRecoveryState(sess).billing_paused)bs.textContent='Luna reply paused · waiting time is not charged';
     if(typeof window.obRenderExpertBillingTruth === 'function') window.obRenderExpertBillingTruth({session:sess,elapsedSecs:sec,rate:rate,freeMins:free,channel:ch,paymentMode:window._obActiveSessionCreditMode});
     var chat = document.getElementById('expert-chat-area');
@@ -44580,8 +44606,9 @@ body.ob-ui-dark .ob-connection-note,
     return document.querySelector('#view-5 .phone-screen.active') || document.getElementById('screen-A4') || document.getElementById('screen-B3') || document.getElementById('screen-VID');
   }
   window._obShowSessionConnectionIssue = function(sid, ch, reason, roleName){
-    var phase=window.OB_CALL_EXPERIENCE.presentationState(sid,['client_background_timeout','participant_background_timeout'].includes(reason)?'background':'recovering');
-    var msg = phase==='waiting'?'Connecting. Keep this page open - billing has not started.':phase==='checking'?'Checking the session after a page was backgrounded. Keep the call page open.':'Reconnecting. Keep this page open - your session is still active.';
+    if(['client_background_timeout','participant_background_timeout'].includes(reason))return;
+    var phase=window.OB_CALL_EXPERIENCE.presentationState(sid,'recovering');
+    var msg = phase==='waiting'?'Connecting. Keep this page open - billing has not started.':'Reconnecting. Keep this page open - your session is still active.';
     if(roleName === 'expert' || (typeof role === 'function' && role() === 'expert')){
       var rtc = document.getElementById('expert-rtc-area');
       var parent = rtc && rtc.parentNode;
@@ -64116,7 +64143,7 @@ button[data-ob-book-later="1"],button[onclick*="openBookLaterModal"]{
   window.addEventListener('online',publicAutoRefreshTick);
 })();
 </script>
-<script src="/assets/sfu-client.js?v=direct-first-recovery-20261029-r1"></script>
+<script src="/assets/sfu-client.js?v=media-recovery-20261215"></script>
 <link rel="stylesheet" href="/assets/admin-expert-access.css">
 <script src="/assets/admin-expert-access.js"></script>
 <link rel="stylesheet" href="/assets/marketplace-preparation.css">

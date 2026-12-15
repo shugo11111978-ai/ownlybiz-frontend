@@ -157,6 +157,7 @@
     return state==='recovering'&&!isEstablished(sid)?'waiting':state;
   }
   function strongest(sid,warnings){
+    if(warnings.get('media-billing')==='paused')return 'paused';
     return Array.from(warnings.values()).map(function(state){return presentationState(sid,state);}).sort(function(a,b){return ['waiting','checking','recovering','retry','unavailable'].indexOf(b)-['waiting','checking','recovering','retry','unavailable'].indexOf(a);})[0];
   }
   function connection(sid,state,source){
@@ -165,18 +166,27 @@
     var warnings=signals.get(sid)||new Map();
     if(state==='clear')warnings.delete(source);else warnings.set(source,state);
     if(warnings.size)signals.set(sid,warnings);else signals.delete(sid);
+    // Keep background signals for rejoin checks, but only show actionable warnings.
+    var visible=new Map(warnings);
+    warnings.forEach(function(value,key){
+      if(value==='background'||value==='checking')visible.delete(key);
+    });
     var banner=byId('ob-call-connection-status');
-    if(!warnings.size){
+    if(!visible.size){
       if(connectionSid!==sid)return;
       connectionSid='';root.clearTimeout(connectionTimer);connectionTimer=null;if(banner)banner.hidden=true;return;
     }
-    state=strongest(sid,warnings);
+    state=strongest(sid,visible);
     if(!banner){banner=doc.createElement('div');banner.id='ob-call-connection-status';banner.setAttribute('role','status');banner.setAttribute('aria-live','polite');doc.body.appendChild(banner);}
     var changed=connectionSid!==String(sid)||banner.dataset.state!==state;
     connectionSid=String(sid);banner.dataset.state=state;banner.hidden=false;
     if(!changed)return;
     root.clearTimeout(connectionTimer);
-    banner.textContent=state==='unavailable'?'Chat connection could not be restored. Reopen this session from your live workspace to retry.':state==='retry'?(isEstablished(sid)?'Connection recovery paused. Use Reconnect to retry this session while it remains open.':'Could not connect. Use Reconnect to retry this session while it remains open.'):state==='waiting'?'Connecting this session. Keep this page open; billing has not started.':state==='checking'?'Checking the session after a page was backgrounded. Keep the call page open.':'Connection interrupted. Reconnecting to the same session — keep this page open. You do not need to book again while this session remains open.';
+    if(state==='paused'){
+      banner.textContent='Reconnecting… Billing is paused until both sides reconnect. Keep this page open.';
+      return;
+    }
+    banner.textContent=state==='unavailable'?'Chat connection could not be restored. Reopen this session from your live workspace to retry.':state==='retry'?(isEstablished(sid)?'Connection recovery paused. Use Reconnect to retry this session while it remains open.':'Could not connect. Use Reconnect to retry this session while it remains open.'):state==='waiting'?'Connecting this session. Keep this page open; billing has not started.':'Connection interrupted. Reconnecting to the same session — keep this page open. You do not need to book again while this session remains open.';
     if(state==='recovering')connectionTimer=root.setTimeout(function(){if(connectionSid===String(sid)&&banner.dataset.state==='recovering')banner.textContent='Connection recovery is taking longer. Keep this page open while we check this session. If it ends, this page will show that it has ended.';},20000);
   }
   function getConnectionState(sid){

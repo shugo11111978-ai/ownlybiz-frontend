@@ -90,7 +90,6 @@
     return {phase: phase, label: labels[phase], muted: controls.microphoneEnabled === false,
       canMute: !!(input.owned && controls.ready && !controls.busy && !input.terminal),
       level: remoteMuted ? 0 : level, measured: measured,
-      activityLabel: phase === 'scheduled' ? '' : phase !== 'connected' ? 'Waiting for audio' : remoteMuted ? 'Other microphone muted' : input.marketplace && measured ? '' : measured ? (level > 0.015 ? 'Incoming audio' : 'Quiet') : 'Voice call',
       micLabel: input.owned && controls.microphoneEnabled === false ? 'Your microphone is muted' : ''};
   }
   function terminal(controls) {
@@ -146,7 +145,6 @@
       }
       attribute(surface, 'data-voice-phase', current.phase);
       write(surface.querySelector('[data-voice-connection]'), current.label);
-      write(surface.querySelector('[data-voice-activity-label]'), current.activityLabel);
       write(surface.querySelector('[data-voice-mic-status]'), current.micLabel);
       var playback = surface.querySelector('[data-voice-playback]');
       if (playback && playback.hidden !== (current.phase !== 'playback')) playback.hidden = current.phase !== 'playback';

@@ -1552,7 +1552,7 @@ function whiteLabelExpertShell(html) {
     .replace(/Ownlybiz provides the tools\./g, 'This website provides the tools.')
     .replace(/Ownlybiz provides infrastructure only\./g, 'This website provides infrastructure only.')
     .replace(/Ownlybiz is a technology platform providing infrastructure for independent professionals\./g, 'This website provides technology infrastructure for independent professionals.')
-    .replace(/Ownlybiz Inc\./g, 'the platform provider')
+    .replace(/Ownlybiz(?:, LLC\b| Inc\.)/g, 'the platform provider')
     .replace(/Ownlybiz is not a service provider, professional advisor, or employer\./g, 'The platform provider is not a service provider, professional advisor, or employer.')
     .replace(/Ownlybiz is not a service provider, employer, or franchisor\./g, 'The platform provider is not a service provider, employer, or franchisor.')
     .replace(/Ownlybiz is a technology platform only and is not a service provider\./g, 'This website uses technology infrastructure only and is not the service provider.')

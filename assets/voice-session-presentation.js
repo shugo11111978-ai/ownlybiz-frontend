@@ -96,16 +96,31 @@
   function terminal(controls) {
     if (controls.role === 'expert') {
       var owner = root._obExpertRealtime, room = owner && owner.roomsById && owner.roomsById[text(controls.sid)];
-      return !!(room && (room.terminal || terminalPattern.test(text(room.status))));
+      return !!(room && (room.terminal || terminalPattern.test(text(room.status).toLowerCase()) || terminalPattern.test(text(room.session && room.session.status).toLowerCase())));
     }
     var snapshot = root._obClientSessionSnapshot;
     return !!(snapshot && text(snapshot.id) === text(controls.sid) && terminalPattern.test(text(snapshot.status)));
+  }
+  // The expert portrait is reused. Bind it before showing it, even while the
+  // microphone and signaling for this call are still starting.
+  function prepareExpert(sid) {
+    sid = text(sid);
+    if (!sid || root.obIsMiniSuiteRoute?.() || (lastCall && lastCall.role === 'expert' && text(lastCall.sid) === sid)) return;
+    lastCall = {role: 'expert', sid: sid};
+    render();
   }
   function render() {
     if (!doc) return;
     if (identity && !identityCurrent(identity)) resetClient();
     var api = root.OB_RTC, controls = api && api.getCallControlsState && api.getCallControlsState() || {}, valid = owned(controls);
+    var expertOwner = root._obExpertRealtime;
+    // A focused chat can differ from the docked voice call. Only the media
+    // owner may supersede old expert controls during a handoff.
+    var mediaSid = text(expertOwner && expertOwner.rtcSessionId), mediaRoom = mediaSid && expertOwner.roomsById && expertOwner.roomsById[mediaSid];
+    var expertVoice = mediaRoom && mediaRoom.session && mediaRoom.session.channel === 'voice' && !root.obIsMiniSuiteRoute?.();
+    if (expertVoice && controls.role === 'expert' && text(controls.sid) !== mediaSid) valid = false;
     if (valid) { lastCall = {sid: controls.sid, role: controls.role}; restoreClientForSession(controls); }
+    else if (expertVoice) lastCall = {sid: mediaSid, role: 'expert'};
     var recovery = valid && api.getRecoveryState && api.getRecoveryState() || {};
     if (recovery.sid && text(recovery.sid) !== text(controls.sid)) recovery = {};
     var warning = valid && root.OB_CALL_EXPERIENCE && root.OB_CALL_EXPERIENCE.getConnectionState ? root.OB_CALL_EXPERIENCE.getConnectionState(controls.sid) : '';
@@ -113,7 +128,6 @@
     var snapshot = root._obClientSessionSnapshot;
     var marketplace = valid && (controls.role === 'expert' ? !!root.obIsMiniSuiteRoute?.() : !!snapshot?.marketplace_expert_id && text(snapshot.id) === text(controls.sid));
     var state = describe({controls: controls, marketplace: marketplace, owned: valid, recovery: recovery, warning: warning, health: valid && api.getMediaHealth && api.getMediaHealth() || {}, activity: activity, terminal: terminal(controls), now: Date.now()});
-    var expertOwner = root._obExpertRealtime;
     attribute(doc.getElementById('db-panel-live-session'), 'data-voice-focused', !!(valid && controls.role === 'expert' && expertOwner && text(expertOwner.focusedRoomId) === text(controls.sid)));
     nodes('[data-voice-role]').forEach(function (surface) {
       var surfaceRole=surface.getAttribute('data-voice-role');
@@ -122,8 +136,9 @@
       var active = valid && surfaceRole === controls.role;
       var priorEnded = !valid && lastCall && surface.getAttribute('data-voice-role') === lastCall.role && terminal(lastCall);
       var current = scheduled ? describe({now:Date.now(),controls:{},scheduled:true}) : active ? state : describe({now: Date.now(), controls: {}, terminal: priorEnded});
-      if (active && controls.role === 'expert' || scheduled && surfaceRole === 'expert') {
-        var owner = root._obExpertRealtime, room = owner && owner.roomsById && owner.roomsById[text(scheduled?scheduled.sid:controls.sid)], session = room && room.session || {};
+      var pendingExpert = !valid && lastCall && lastCall.role === 'expert' && !root.obIsMiniSuiteRoute?.();
+      if (surfaceRole === 'expert' && (active || scheduled || pendingExpert)) {
+        var owner = root._obExpertRealtime, room = owner && owner.roomsById && owner.roomsById[text(scheduled ? scheduled.sid : active ? controls.sid : lastCall.sid)], session = room && room.session || {};
         if(root.OB_MINI_CALL && root.obIsMiniSuiteRoute?.())session=root.OB_MINI_CALL.session(controls.sid)||{};
         var name = clean(session.client_name || session.client_display_name, 'Client');
         write(surface.querySelector('[data-voice-name]'), name);
@@ -158,6 +173,8 @@
       write(expertButton, state.muted ? 'Unmute' : 'Mute');
       attribute(expertButton, 'aria-pressed', state.muted);
       attribute(expertButton, 'aria-label', (state.muted ? 'Unmute' : 'Mute') + ' microphone');
+    } else if (expertButton && !valid && expertVoice) {
+      expertButton.disabled = true; expertDisabledOwned = true;
     } else if (expertButton && expertDisabledOwned) {
       expertButton.disabled = false; expertDisabledOwned = false;
     }
@@ -190,5 +207,5 @@
     root.addEventListener('pageshow', start);
     if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start); else start();
   }
-  root.OB_VOICE_PRESENTATION = Object.freeze({bindClient: bindClient, resetClient: resetClient, render: render, describe: describe, profile: profile, initials: initials});
+  root.OB_VOICE_PRESENTATION = Object.freeze({bindClient: bindClient, resetClient: resetClient, prepareExpert: prepareExpert, render: render, describe: describe, profile: profile, initials: initials});
 })(typeof window !== 'undefined' ? window : globalThis);

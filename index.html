@@ -37,7 +37,7 @@
 <link rel="stylesheet" href="/assets/call-experience.css?v=session-focus-recovery-20261029-r1">
 <link rel="stylesheet" href="/assets/scheduled-session-entry.css">
 <script src="/assets/scheduled-session-entry.js"></script>
-<script src="/assets/voice-session-presentation.js"></script>
+<script src="/assets/voice-session-presentation.js?v=expert-voice-20261215"></script>
 <script src="/assets/session-appearance.js"></script>
 <link rel="stylesheet" href="/assets/voice-session-presentation.css">
 <script src="/assets/auth-security.js"></script>
@@ -13206,9 +13206,10 @@ window._obMarkMessageSeen = window._obMarkMessageSeen || function(d){
   return false;
 };
 
-window._obResetExpertLiveSessionUI = function(channel){
+window._obResetExpertLiveSessionUI = function(channel, sid){
   var ch = String(channel || 'chat').toLowerCase();
   var isRtc = ch === 'voice' || ch === 'video';
+  if(ch === 'voice') window.OB_VOICE_PRESENTATION?.prepareExpert?.(sid);
   var chatArea = document.getElementById('expert-chat-area');
   if(chatArea) chatArea.style.display = isRtc ? 'none' : 'block';
   var rtcArea = document.getElementById('expert-rtc-area');
@@ -16879,7 +16880,7 @@ async function savePaymentConfig() {
         var _acceptedRate2=window.OB_RATE_POLICY.sessionRate(_sess2,window._currentExpert||{},_ch2);
         if(_rEl2)_rEl2.textContent='$'+_acceptedRate2.toFixed(2)+'/min';
         if(window.OB_RTC&&window.OB_RTC.isActive()){if(typeof window.OB_RTC.cleanup==='function')window.OB_RTC.cleanup();else window.OB_RTC.end();}
-        if(typeof window._obResetExpertLiveSessionUI==='function')window._obResetExpertLiveSessionUI(_ch2);
+        if(typeof window._obResetExpertLiveSessionUI==='function')window._obResetExpertLiveSessionUI(_ch2, _sess2.id || window._sid);
         if((_ch2==='voice'||_ch2==='video')&&window.OB_RTC){
           console.log('[V2] Starting RTC: '+_ch2);
           var _ca2=document.getElementById('expert-chat-area');if(_ca2)_ca2.style.display='none';
@@ -22484,7 +22485,7 @@ window.obClientSessionRate = obClientSessionRate;
       var rawCh=(sess.channel||'chat').toLowerCase();
       if(window.OB_RTC&&window.OB_RTC.isActive()){console.log('[OEL] Cleaning up previous RTC');if(typeof window.OB_RTC.cleanup==='function')window.OB_RTC.cleanup();else window.OB_RTC.end();}
       if(typeof window._obResetExpertLiveSessionUI==='function'){
-        window._obResetExpertLiveSessionUI(rawCh);
+        window._obResetExpertLiveSessionUI(rawCh, sid);
       }else{
         var _chatReset=document.getElementById('expert-chat-area');if(_chatReset)_chatReset.style.display='';
         var _rtcReset=document.getElementById('expert-rtc-area');if(_rtcReset)_rtcReset.style.display='none';
@@ -22783,7 +22784,7 @@ window.obClientSessionRate = obClientSessionRate;
             // === Reset expert panel for every new session ===
             if(window.OB_RTC&&window.OB_RTC.isActive()){console.log('[ACCEPT] Cleaning up previous RTC');if(typeof window.OB_RTC.cleanup==='function')window.OB_RTC.cleanup();else window.OB_RTC.end();}
             if(typeof window._obResetExpertLiveSessionUI==='function'){
-              window._obResetExpertLiveSessionUI(_rtcCh);
+              window._obResetExpertLiveSessionUI(_rtcCh, sid);
             }else{
               var _rChat=document.getElementById('expert-chat-area');if(_rChat)_rChat.style.display='';
               var _rRtc=document.getElementById('expert-rtc-area');if(_rRtc)_rRtc.style.display='none';
@@ -78017,6 +78018,15 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     if(error){ error.style.display='none'; error.textContent=''; }
     var selectedTarget=liveAuthorizationOptions(currentExpertId(),currentChannel());
     var flowContext=captureClientContext('live-payment-ui',selectedTarget);
+    // Keep Stripe mounted and give this card attempt its own wallet-style progress layer.
+    var progress=window.OB_COMMERCE_CHECKOUT?.progress?.(document.getElementById('booking-overlay'),'Verifying your payment method…');
+    function closeCardProgress(){
+      if(!progress)return;
+      flowContext.signal.removeEventListener('abort',closeCardProgress);
+      progress.close();
+      progress=null;
+    }
+    if(progress)flowContext.signal.addEventListener('abort',closeCardProgress,{once:true});
     var flowAccountKey='';
     var flowPromise = (async function(){
       var tok = authToken();
@@ -78072,8 +78082,10 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
         }
       }
       if(button) button.textContent='Verifying payment...';
+      if(progress)progress.update('Confirming your temporary hold…');
       await createOrConfirmAuthorization(Object.assign({},selectedTarget,{sessionPaymentSetupId:sessionPaymentSetupId,stripe:stripe,token:tok,disclosedPolicy:disclosedPolicy,validatedPolicy:validatedPolicy}));
       assertClientContext(flowContext,false);
+      closeCardProgress();
       completeMainAuthorizationUi();
     })();
     mainFlowContext=flowContext;
@@ -78081,6 +78093,7 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     try{
       return await flowPromise;
     }catch(err){
+      closeCardProgress();
       if(!clientContextCurrent(flowContext,false)||currentAccountKey()!==flowAccountKey)return;
       if (obSessionTermsNeedAttention(err)) {
         if (button) button.disabled = false;
@@ -86540,7 +86553,7 @@ body.ob-ui-light #view-3 #db-panel-website-editor .ob-ww-surface [style*="backgr
 <script src="/assets/session-packages-client.js"></script>
 <link rel="stylesheet" href="/assets/expert-records.css">
 <script src="/assets/expert-records.js"></script>
-<script src="/assets/expert-session-presentation.js"></script>
+<script src="/assets/expert-session-presentation.js?v=expert-voice-20261215"></script>
 <link rel="stylesheet" href="/assets/expert-workspace.css">
 <link rel="stylesheet" href="/assets/assistant-tracking.css">
 <link rel="stylesheet" href="/assets/assistant-quiz.css">

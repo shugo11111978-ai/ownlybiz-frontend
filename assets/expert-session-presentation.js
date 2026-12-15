@@ -44,6 +44,9 @@
     show(byId('ob-expert-media-ready-card'), state.mediaReadiness, '');
     show(byId('ob-expert-conversation-card'), state.focusedMode === 'chat', 'flex');
     show(byId('ob-expert-session-files-settings'), state.filesSettings, '');
+    if (state.mediaMode === 'voice' && root.OB_VOICE_PRESENTATION && root.OB_VOICE_PRESENTATION.prepareExpert) {
+      root.OB_VOICE_PRESENTATION.prepareExpert(owner.rtcSessionId);
+    }
     show(byId('expert-rtc-voice-viz'), state.mediaMode === 'voice', '');
     show(byId('expert-rtc-video-box'), state.mediaMode === 'video', 'block');
     show(byId('rtc-cam-btn'), state.mediaMode === 'video', '');

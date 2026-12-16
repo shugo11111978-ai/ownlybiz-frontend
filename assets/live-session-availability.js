@@ -84,7 +84,10 @@
     var timeout = root.setTimeout(function(){ controller.abort(); }, 6500);
     var pending = {url:url};
     request = pending;
-    pending.promise = root.fetch(url, {credentials:'omit',cache:'no-store',signal:controller.signal})
+    // Only display polls may join an existing lookup. A click always starts
+    // a new check, even if the displayed answer is still being fetched.
+    var requestUrl = freshCheck ? url : url + '&poll=1';
+    pending.promise = root.fetch(requestUrl, {credentials:'omit',cache:'no-store',signal:controller.signal})
       .then(function(response) { return response.ok ? response.json() : null; })
       .then(function(body) { return validate(body?.live_availability); }, function(){ return null; })
       .then(function(value) {

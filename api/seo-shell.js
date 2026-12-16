@@ -1314,7 +1314,7 @@ function renderPublicLitePage(expertResult, req, host, onDemandResult) {
   <footer class="ob-lite-footer"><div class="ob-lite-footer-inner">⚖️ ${esc(clean(wc.footer_disclaimer, 'Services are provided by the independent expert.'))}<br><br>© 2026 ${esc(name)} Readings.</div></footer>
   <div class="ob-lite-modal" id="ob-lite-modal" aria-hidden="true"><div class="ob-lite-sheet" role="dialog" aria-modal="true" aria-labelledby="ob-lite-modal-title"><div class="ob-lite-sheet-head"><div><h2 id="ob-lite-modal-title"></h2><p id="ob-lite-modal-copy"></p></div><button class="ob-lite-close" type="button" onclick="obLiteClose()">x</button></div><div id="ob-lite-modal-body"></div></div></div>
   <script>window.__OB_PUBLIC_LITE__=${safeScriptJson(config)};</script>
-  <script src="/assets/live-session-availability.js"></script>
+  <script src="/assets/live-session-availability.js?v=availability-20261216"></script>
   <script>
   (function(){
     var cfg = window.__OB_PUBLIC_LITE__ || {};

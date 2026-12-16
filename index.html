@@ -25231,6 +25231,7 @@ window.OB_RTC = (function(){
   var pc=null, localStream=null, sid=null, ch=null, _role=null, _muted=false, _camOff=false;
   var _scheduledPreflight={stream:null,sessionId:'',channel:'',role:''};
   var _lifecycleEpoch=0;
+  var _startStableEpoch=0;
   var _directOptions=null, _directFallbackPending=false, _directIncomingProven=false, _inboundMediaSamples=Object.create(null), _billingSamplePending=false, _localStreamOwnerContext=null;
   var _controlOperation=null, _screenStream=null, _controlError='', _screenStopRequested=false;
   var _remoteControlState=null, _remoteControlGraceUntil=0;
@@ -25589,6 +25590,7 @@ window.OB_RTC = (function(){
     }
   }
   function _clearConnectionTimers(){
+    _startStableEpoch++;
     _billingSamplePending=false;
     if(_connectDeadlineTimer){clearTimeout(_connectDeadlineTimer);_connectDeadlineTimer=null;}
     if(_startupSampleTimer){clearTimeout(_startupSampleTimer);_startupSampleTimer=null;}
@@ -26003,27 +26005,41 @@ window.OB_RTC = (function(){
     if(_connectedOnce||_endingForIssue||!pc||_directFallbackPending) return;
     if(!_hasStableTransport()||!_hasRequiredMedia())return;
     if(_billingReadyTimer||_billingSamplePending)return;
-    var context=_captureRtcContext(),ownedPc=pc,direct=!!_directOptions;
+    var context=_captureRtcContext(),ownedPc=pc,direct=!!_directOptions,stableEpoch=_startStableEpoch;
     _billingSamplePending=true;
     var sample=direct?getInboundMediaProgress(true):Promise.resolve(null);
-    sample.then(function(){
+    sample.then(async function(initial){
+      // Tracks can arrive before the first inbound counters or control state.
+      // Prime a baseline locally, then still prove a full interval of progress.
+      if(direct){
+        for(var probe=0;probe<4;probe++){
+          if(_remoteControlState&&initial.stable&&initial.required_missing===false)break;
+          if(stableEpoch!==_startStableEpoch||!_rtcAsyncContextCurrent(context,ownedPc))return;
+          await new Promise(function(resolve){setTimeout(resolve,200);});
+          if(stableEpoch!==_startStableEpoch||!_rtcAsyncContextCurrent(context,ownedPc))return;
+          if(_connectedOnce||_endingForIssue||_directFallbackPending||!_hasStableTransport()||!_hasRequiredMedia())break;
+          initial=await getInboundMediaProgress(true,'billing',true);
+        }
+      }
+      if(stableEpoch!==_startStableEpoch)return;
       _billingSamplePending=false;
-      if(!_rtcAsyncContextCurrent(context,ownedPc)||_connectedOnce||_directFallbackPending||!_hasStableTransport()||!_hasRequiredMedia())return;
+      if(stableEpoch!==_startStableEpoch||!_rtcAsyncContextCurrent(context,ownedPc)||_connectedOnce||_directFallbackPending||!_hasStableTransport()||!_hasRequiredMedia())return;
       _billingReadyTimer=setTimeout(async function(){
         _billingReadyTimer=null;
-        if(!_rtcAsyncContextCurrent(context,ownedPc)||_connectedOnce||_directFallbackPending||!_hasStableTransport()||!_hasRequiredMedia())return;
+        if(stableEpoch!==_startStableEpoch||!_rtcAsyncContextCurrent(context,ownedPc)||_connectedOnce||_directFallbackPending||!_hasStableTransport()||!_hasRequiredMedia())return;
         if(direct){
           try{
             var progress=await getInboundMediaProgress(true);
-            if(!_rtcAsyncContextCurrent(context,ownedPc)||_directFallbackPending)return;
+            if(stableEpoch!==_startStableEpoch||!_rtcAsyncContextCurrent(context,ownedPc)||_directFallbackPending)return;
             if(!progress.stable||!progress.sampled||!progress.progressing){_maybeMarkRtcConnected('waiting-for-inbound-media');return;}
-          }catch(_){if(_rtcAsyncContextCurrent(context,ownedPc))_endForConnectionIssue('media_stalled');return;}
+          }catch(_){if(stableEpoch===_startStableEpoch&&_rtcAsyncContextCurrent(context,ownedPc))_endForConnectionIssue('media_stalled');return;}
         }
-        if(_rtcAsyncContextCurrent(context,ownedPc)&&_hasStableTransport()&&_hasRequiredMedia())_markRtcConnected();
+        if(stableEpoch===_startStableEpoch&&_rtcAsyncContextCurrent(context,ownedPc)&&_hasStableTransport()&&_hasRequiredMedia())_markRtcConnected();
       },direct?3500:RTC_BILLING_STABLE_MS);
     }).catch(function(){
+      if(stableEpoch!==_startStableEpoch)return;
       _billingSamplePending=false;
-      if(_rtcAsyncContextCurrent(context,ownedPc)&&direct)_endForConnectionIssue('media_stalled');
+      if(stableEpoch===_startStableEpoch&&_rtcAsyncContextCurrent(context,ownedPc)&&direct)_endForConnectionIssue('media_stalled');
     });
   }
   function _markRtcConnected(){
@@ -26033,9 +26049,15 @@ window.OB_RTC = (function(){
     _iceRestartAttempted=false;
     _clearConnectionTimers();
     _startQualityMonitor();
-    try{_send({type:'rtc_connected',session_id:sid,channel:ch,billing_ready:true,stable:true,stable_ms:_directOptions?3500:RTC_BILLING_STABLE_MS});}catch(e){}
-    if(_directOptions&&_directOptions.mediaWatch)_directOptions.mediaWatch.ready();
-    try{if(typeof window._obRtcConnected==='function')window._obRtcConnected(sid,ch,_role);}catch(e){}
+    var context=_captureRtcContext(),ownedPc=pc,notified=false;
+    function confirmed(){
+      if(notified||!_rtcAsyncContextCurrent(context,ownedPc)||_directFallbackPending||!_hasStableTransport()||!_hasRequiredMedia())return;
+      notified=true;
+      if(_directOptions&&_directOptions.mediaWatch)_directOptions.mediaWatch.ready();
+      try{if(typeof window._obRtcConnected==='function')window._obRtcConnected(sid,ch,_role);}catch(e){}
+    }
+    if(_directOptions&&typeof _directOptions.onMediaReady==='function')_directOptions.onMediaReady(confirmed);
+    else {try{_send({type:'rtc_connected',session_id:sid,channel:ch,billing_ready:true,stable:true,stable_ms:RTC_BILLING_STABLE_MS});}catch(e){}confirmed();}
   }
   function _sendLocalIceCandidates(){
     if(!sid||!_localIce.length)return;
@@ -26142,17 +26164,22 @@ window.OB_RTC = (function(){
     function _renderConnectionState(label,state){
       console.log('[RTC] '+label+': '+state);
       if(typeof _dbg==='function')_dbg(label+': '+state);
+      var waitingStart=_directOptions&&(!_directOptions.serverStartConfirmed||!_directOptions.serverStartConfirmed());
+      if((state==='disconnected'||state==='failed')&&_directOptions&&_directOptions.onMediaLost){
+        _directOptions.onMediaLost();
+        if(waitingStart){_startStableEpoch++;_billingSamplePending=false;_connectedOnce=false;if(_billingReadyTimer)clearTimeout(_billingReadyTimer);_billingReadyTimer=null;}
+      }
       var el=document.getElementById('rtc-status');if(el){
         var m={new:'Initializing...',connecting:'Connecting...',connected:'\u{2705} Connected',completed:'\u{2705} Connected',disconnected:'Reconnecting...',failed:'Trying to reconnect...',closed:'Call closed'};
-        el.textContent=m[state]||state;
+        el.textContent=waitingStart&&(state==='connected'||state==='completed')?'Confirming call start...':m[state]||state;
       }
       var el2=document.getElementById('b3-rtc-status');if(el2){
         var m2={new:'Initializing...',connecting:'Connecting...',connected:'\u{2705} Connected',completed:'\u{2705} Connected',disconnected:'Reconnecting...',failed:'Trying to reconnect...',closed:'Call closed'};
-        el2.textContent=m2[state]||state;
+        el2.textContent=waitingStart&&(state==='connected'||state==='completed')?'Confirming call start...':m2[state]||state;
       }
 	      if(state==='connected'||state==='completed'){
 	        _iceRestartAttempted=false;
-	        try{if(typeof window._obClearSessionConnectionIssue==='function')window._obClearSessionConnectionIssue(sid,ch,_role);}catch(e){}
+	        try{if(!waitingStart&&typeof window._obClearSessionConnectionIssue==='function')window._obClearSessionConnectionIssue(sid,ch,_role);}catch(e){}
       }else if(state==='disconnected'||state==='failed'){
         var quietStart = window._obRtcStartedAt && Date.now() - window._obRtcStartedAt < 12000 && !_connectedOnce;
         if(!quietStart){
@@ -26499,11 +26526,11 @@ window.OB_RTC = (function(){
     }
     return true;
   }
-  async function getInboundMediaProgress(allowBeforeBilling, reader){
+  async function getInboundMediaProgress(allowBeforeBilling, reader, baselineOnly){
     reader=reader|| (allowBeforeBilling ? 'billing' : 'heartbeat');
     var ownedPc=pc,context=_captureRtcContext(),sampleStore=_inboundMediaSamples;
     if(!ownedPc||!_directOptions||_directFallbackPending)return{stable:false,sampled:false,progressing:false};
-    _sendMediaState();
+    if(!baselineOnly)_sendMediaState();
     var controlState=_remoteControlState,grace=Date.now()<_remoteControlGraceUntil;
     var expected=[];
     if(!_remoteControlState||_remoteControlState.microphone_enabled)expected.push('audio');
@@ -26541,7 +26568,7 @@ window.OB_RTC = (function(){
     var progressing=sampled&&expected.every(function(kind){return seen[kind]&&advanced[kind];});
     missing=expected.some(function(kind){return !seen[kind];});
     _inboundMediaSamples[reader]=next;
-    if(progressing&&_hasStableTransport()&&!missing)_directIncomingProven=true;
+    if(!baselineOnly&&progressing&&_hasStableTransport()&&!missing)_directIncomingProven=true;
     return{stable:_hasStableTransport(),sampled:sampled,progressing:progressing,required_missing:missing,control_grace:grace};
   }
 
@@ -26705,6 +26732,8 @@ window.OB_RTC = (function(){
 window._handleRTCMessage=function(d){
   if(window._rtcDbg)window._rtcDbg('WS msg: '+d.type);
   if(!window.OB_RTC)return;
+  // rtc_start_ack belongs to the exact readiness owner's socket listener.
+  if(d.type==='rtc_start_ack')return;
   var signalSid=d&&(d.session_id||d.sessionId)||'';
   var expertRealtime=(window.obIsMiniSuiteRoute && window.obIsMiniSuiteRoute())?null:window._obExpertRealtime;
   if(expertRealtime && expertRealtime.checkIdentity) expertRealtime.checkIdentity();
@@ -28999,6 +29028,7 @@ window._handleRTCMessage=function(d){
   }
   window._clientTimerFn = function(startedAt){ startClientTimer(startedAt, window._obClientSessionSnapshot || {}); };
   window._obRtcConnected = function(sid, ch){
+    if(window.OB_RTC?.isStartConfirmed&&!window.OB_RTC.isStartConfirmed(sid))return;
     if(window.OB_RTC?.getMediaBilling?.(sid)?.paused)return;
     var mediaOwned=!!(sid&&window._obExpertRealtime&&String(window._obExpertRealtime.rtcSessionId||'')===String(sid));
     var focusedOwned=!sid||sid===window._obActiveSessId||sid===window._sid||sid===window._sessId;
@@ -29012,6 +29042,7 @@ window._handleRTCMessage=function(d){
   };
   window.obReportPrivateMediaProgress = function(sid, ch, roleName){
     var rtc=window.OB_RTC;
+    if(rtc?.isStartConfirmed&&!rtc.isStartConfirmed(sid))return false;
     if(rtc?.getMediaBilling?.(sid)?.paused)return false;
     if(!sid||!rtc||!rtc.isActive||!rtc.isActive()||String(rtc.getSid&&rtc.getSid()||'')!==String(sid)
       ||(rtc.getRole&&rtc.getRole()!==roleName)||recentlyTerminalSession(sid)||window._obSessionHasEnded)return false;
@@ -64143,7 +64174,7 @@ button[data-ob-book-later="1"],button[onclick*="openBookLaterModal"]{
   window.addEventListener('online',publicAutoRefreshTick);
 })();
 </script>
-<script src="/assets/sfu-client.js?v=media-recovery-20261215"></script>
+<script src="/assets/sfu-client.js?v=fast-start-20261216"></script>
 <link rel="stylesheet" href="/assets/admin-expert-access.css">
 <script src="/assets/admin-expert-access.js"></script>
 <link rel="stylesheet" href="/assets/marketplace-preparation.css">
@@ -75803,6 +75834,7 @@ window.__ownlybizExpertEmailCenterParityPending20260609 = true;
     if(state.recovery==='failed')return 'Connection interrupted';
     if(['reconnecting','recovering'].includes(state.recovery))return 'Reconnecting call…';
     if(health.playback_blocked)return 'Tap to hear audio';
+    if(window.OB_RTC?.isStartConfirmed&&!window.OB_RTC.isStartConfirmed(session.id))return 'Confirming call start…';
     return health.transport_connected && (session.channel==='voice'?health.voice_connected:health.inbound_progressing||health.transport_recovered) ? 'Call connected':'Connecting call…';
   }
   function clearReaderDevices(request){
@@ -86609,5 +86641,5 @@ body.ob-ui-light #view-3 #db-panel-website-editor .ob-ww-surface [style*="backgr
 #view-4 [data-live-blocked]{opacity:.48;cursor:default}
 #view-4:is([data-ob-live-capacity="busy"],[data-ob-live-capacity="checking"],[data-ob-live-capacity="offline"],[data-ob-live-capacity="unavailable"]) :is(#nav-live-dot,#book-permin-status-dot,#hero-status-badge>div:first-child){background:#80766d!important;box-shadow:none!important;animation:none!important}
 </style>
-<script src="/assets/live-session-availability.js"></script>
+<script src="/assets/live-session-availability.js?v=availability-20261216"></script>
 </html>
